@@ -14,7 +14,7 @@
  "panels": [
   {
    "id": 1,
-   "title": "Dernière actualisation",
+   "title": "Actualisé il y a",
    "description": "Temps écoulé depuis le dernier micro-lot contenant des événements",
    "type": "stat",
    "datasource": {
@@ -323,7 +323,7 @@
   },
   {
    "id": 6,
-   "title": "Traitements en erreur (24 h)",
+   "title": "Erreurs (24 h)",
    "description": "",
    "type": "stat",
    "datasource": {

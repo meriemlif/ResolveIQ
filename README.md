@@ -102,7 +102,55 @@ docker compose run --rm -e SPARK_DRIVER_MEMORY=800m -e SPARK_CORES=1 jobs python
 
 Lancer les interfaces **au moins 5 minutes avant** de présenter : les premiers micro-lots sont plus lents.
 
-<!-- RESULTATS -->
+## Résultats obtenus
+
+Mesures du 19/12/2026 sur un portable Intel i5-8365U (4 cœurs), 16 Go de RAM, 7,7 Go pour Docker.
+
+### Modèle (profil `dev`, jeu de test : la période la plus récente, 14 916 tickets)
+
+| Modèle | Accuracy | Précision | Rappel | F1 | ROC-AUC | PR-AUC |
+|---|---|---|---|---|---|---|
+| Référence majoritaire | 0,532 | 0 | 0 | 0 | 0,500 | 0,468 |
+| Référence par règle (catégorie × priorité) | 0,572 | 0,527 | 0,836 | 0,646 | 0,625 | 0,567 |
+| **Régression logistique (retenue)** | **0,639** | **0,569** | **0,936** | **0,708** | **0,800** | **0,775** |
+| Random Forest | 0,611 | 0,549 | 0,951 | 0,696 | 0,793 | 0,769 |
+
+Matrice de confusion du modèle retenu : 3 002 vrais négatifs, 4 938 faux positifs, 449 faux négatifs,
+6 527 vrais positifs.
+
+**Lecture.** Le modèle classe bien mieux que les références et repère 94 % des dépassements, mais il alerte
+trop : 43 % de ses alertes sont fausses. Le seuil (0,25) a été choisi sur une période calme (21 % de
+dépassements) alors que le test couvre novembre et décembre (47 %). Pour prioriser, mieux vaut trier les
+tickets par score que se fier à la seule alerte.
+
+### Volumes et durées
+
+| Mesure | 100 000 tickets | 1 000 000 de tickets |
+|---|---|---|
+| Lignes Bronze (tickets, événements, évaluations) | 504 634 | 5 047 642 |
+| Lignes en quarantaine | 1 051 | 10 508 |
+| Copies exactes de tickets supprimées | 500 | 5 000 |
+| Chaîne batch complète, génération et ML compris | 8,4 min | 12,8 min |
+| ROC-AUC de la régression logistique | 0,800 | 0,808 |
+
+Les deux durées ne se comparent pas directement : celle de 100 000 tickets inclut aussi le démarrage des
+services, le chargement de la source et le catalogue.
+
+- DAG Airflow complet, flux actif : 12 tâches sur 12 réussies, en 12 min 15 s.
+- Du ticket créé dans PostgreSQL à son score dans le dashboard : environ **2 min 30** (146 s et 146 s sur
+  deux essais consécutifs, pendant une simulation d'activité).
+- Réconciliation : 322 tickets valides créés par le flux dans la source, 322 dans Gold ; les 1 981 tickets
+  reçus par les deux chemins sont comptés une seule fois.
+
+## Limites
+
+- Données simulées : les performances du modèle ne préjugent pas de données réelles.
+- Un seul nœud Spark (mode local) et un seul courtier Kafka : le code est prêt pour un cluster, mais la
+  démonstration n'est pas répartie sur plusieurs machines.
+- Latence de quelques minutes, car les faits sont recalculés en entier à chaque passage. C'est suffisant
+  pour un SLA de 8 h, pas pour une alerte à la seconde.
+- Toute la plateforme occupe presque toute la mémoire d'un PC de 16 Go : fermer les autres applications.
+- L'effacement RGPD ne remonte pas jusqu'à Bronze ni Kafka (voir `governance/RGPD.md`).
 
 ## Tests
 
