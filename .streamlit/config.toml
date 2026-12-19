@@ -1,0 +1,10 @@
+# Thème SupportAI imposé : lisible même si le navigateur est en mode sombre.
+[theme]
+base = "light"
+primaryColor = "#5148e8"
+backgroundColor = "#f8fafc"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#101828"
+
+[client]
+toolbarMode = "minimal"

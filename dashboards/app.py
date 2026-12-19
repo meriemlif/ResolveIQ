@@ -119,8 +119,9 @@ def daily_filtered() -> pd.DataFrame:
 def line(frame: pd.DataFrame, y: str, color: str, title: str, pct=False) -> None:
     fig = go.Figure(go.Scatter(
         x=frame["date"], y=frame[y].astype(float), mode="lines", line=dict(color=color, width=2),
-        hovertemplate="%{x|%d/%m/%Y} : %{y" + (":.1%" if pct else ":,.0f") + "}<extra></extra>"))
+        hovertemplate="%{y" + (":.1%" if pct else ":,.0f") + "}<extra></extra>"))
     fig.update_layout(hovermode="x unified")
+    fig.update_xaxes(tickformat="%m/%Y", hoverformat="%d/%m/%Y")
     fig.update_yaxes(rangemode="tozero")
     show(fig, title, frame[["date", y]], pct="y" if pct else "")
 
@@ -141,7 +142,9 @@ def overview() -> None:
     daily = need("kpi_daily", "")
     daily["date"] = pd.to_datetime(daily["date"])
     weekly = daily.assign(date=daily["date"].dt.to_period("W-SUN").dt.start_time)
-    by_week = rates(weekly[weekly["date"] < weekly["date"].max()], "date")  # semaine en cours exclue
+    # Première et dernière semaines exclues : elles sont incomplètes.
+    by_week = rates(weekly[(weekly["date"] > weekly["date"].min())
+                           & (weekly["date"] < weekly["date"].max())], "date")
     left, right = st.columns(2)
     with left:
         line(by_week, "tickets", INDIGO, "Tickets créés par semaine")
@@ -149,7 +152,12 @@ def overview() -> None:
         line(by_week, "taux_respect", GREEN, "Taux de respect du SLA par semaine", pct=True)
     st.subheader("Réconciliation batch et temps réel")
     st.caption("Un ticket reçu par les deux chemins est compté une seule fois dans Gold.")
-    st.dataframe(need("reconciliation", ""), use_container_width=True, hide_index=True)
+    st.dataframe(need("reconciliation", "").sort_values("ingestion_path"), hide_index=True,
+                 use_container_width=True, column_config={
+        "ingestion_path": "Chemin d'ingestion", "tickets": "Tickets",
+        "derniere_version_flux": "Dernière version venue du flux",
+        "derniere_mise_a_jour": st.column_config.DatetimeColumn("Dernier changement (UTC)", format="DD/MM/YYYY HH:mm:ss"),
+        "calcule_le": st.column_config.DatetimeColumn("Calculé le (UTC)", format="DD/MM/YYYY HH:mm:ss")})
     st.caption(f"Indicateurs calculés le {pd.Timestamp(k.calcule_le):%d/%m/%Y à %H:%M:%S} (UTC). "
                "Données synthétiques.")
 
@@ -240,7 +248,10 @@ def model() -> None:
         col.metric(name, number(best[key], digits=3))
     st.subheader("Comparaison avec les références")
     st.dataframe(metrics[["modele", "seuil", "accuracy", "precision", "recall", "f1", "roc_auc",
-                          "pr_auc", "retenu"]].round(4), use_container_width=True, hide_index=True)
+                          "pr_auc", "retenu"]].round(4), use_container_width=True, hide_index=True,
+                 column_config={"modele": "Modèle", "seuil": "Seuil", "accuracy": "Accuracy",
+                                "precision": "Précision", "recall": "Rappel", "f1": "F1",
+                                "roc_auc": "ROC-AUC", "pr_auc": "PR-AUC", "retenu": "Retenu"})
     left, right = st.columns(2)
     with left:
         matrices = need("ml_confusion", "")
@@ -264,7 +275,13 @@ def model() -> None:
                                hovertemplate="%{y} : %{x:.3f}<extra></extra>"))
         show(fig, "Variables les plus influentes", weights[["variable", "poids"]], height=400)
     st.caption("Jeux de données (découpage temporel)")
-    st.dataframe(need("ml_datasets", ""), use_container_width=True, hide_index=True)
+    sets = need("ml_datasets", "")
+    sets["taux_depassement"] = sets["taux_depassement"].astype(float) * 100
+    sets["jeu"] = sets["jeu"].map({"train": "1. Entraînement", "validation": "2. Validation",
+                                   "test": "3. Test"})
+    st.dataframe(sets.sort_values("jeu"), use_container_width=True, hide_index=True, column_config={
+        "jeu": "Jeu", "lignes": "Tickets",
+        "taux_depassement": st.column_config.NumberColumn("Dépassements", format="%.1f %%")})
 
 
 def quality() -> None:
