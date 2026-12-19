@@ -1,0 +1,753 @@
+{
+ "uid": "supportai-monitoring",
+ "title": "SupportAI — Monitoring temps réel",
+ "timezone": "browser",
+ "refresh": "10s",
+ "schemaVersion": 39,
+ "time": {
+  "from": "now-30m",
+  "to": "now"
+ },
+ "tags": [
+  "supportai"
+ ],
+ "panels": [
+  {
+   "id": 1,
+   "title": "Dernière actualisation",
+   "description": "Temps écoulé depuis le dernier micro-lot contenant des événements",
+   "type": "stat",
+   "datasource": {
+    "type": "postgres",
+    "uid": "analytics"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 120
+       },
+       {
+        "color": "red",
+        "value": 600
+       }
+      ]
+     },
+     "color": {
+      "mode": "thresholds"
+     },
+     "custom": {}
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "postgres",
+      "uid": "analytics"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT extract(epoch FROM now()-max(finished_at)) AS age FROM monitoring.stream_batches"
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "title": "Retard du pipeline",
+   "description": "Entre l'écriture dans PostgreSQL et la fin du traitement Silver (dernier micro-lot)",
+   "type": "stat",
+   "datasource": {
+    "type": "postgres",
+    "uid": "analytics"
+   },
+   "gridPos": {
+    "x": 4,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 60
+       },
+       {
+        "color": "red",
+        "value": 300
+       }
+      ]
+     },
+     "color": {
+      "mode": "thresholds"
+     },
+     "custom": {}
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "postgres",
+      "uid": "analytics"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT lag_seconds FROM monitoring.stream_batches WHERE lag_seconds IS NOT NULL ORDER BY finished_at DESC LIMIT 1"
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "title": "Événements reçus (1 h)",
+   "description": "",
+   "type": "stat",
+   "datasource": {
+    "type": "postgres",
+    "uid": "analytics"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "blue",
+        "value": null
+       }
+      ]
+     },
+     "color": {
+      "mode": "thresholds"
+     },
+     "custom": {}
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "postgres",
+      "uid": "analytics"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT coalesce(sum(events),0) AS n FROM monitoring.stream_batches WHERE finished_at>now()-interval '1 hour'"
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "title": "Données rejetées (1 h)",
+   "description": "",
+   "type": "stat",
+   "datasource": {
+    "type": "postgres",
+    "uid": "analytics"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 1
+       },
+       {
+        "color": "red",
+        "value": 200
+       }
+      ]
+     },
+     "color": {
+      "mode": "thresholds"
+     },
+     "custom": {}
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "postgres",
+      "uid": "analytics"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT coalesce(sum(rejected),0) AS n FROM monitoring.stream_batches WHERE finished_at>now()-interval '1 hour'"
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "title": "Backlog actuel",
+   "description": "",
+   "type": "stat",
+   "datasource": {
+    "type": "postgres",
+    "uid": "analytics"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "blue",
+        "value": null
+       }
+      ]
+     },
+     "color": {
+      "mode": "thresholds"
+     },
+     "custom": {}
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "postgres",
+      "uid": "analytics"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT backlog FROM monitoring.stream_batches WHERE backlog IS NOT NULL ORDER BY finished_at DESC LIMIT 1"
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "title": "Traitements en erreur (24 h)",
+   "description": "",
+   "type": "stat",
+   "datasource": {
+    "type": "postgres",
+    "uid": "analytics"
+   },
+   "gridPos": {
+    "x": 20,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 1
+       },
+       {
+        "color": "red",
+        "value": 5
+       }
+      ]
+     },
+     "color": {
+      "mode": "thresholds"
+     },
+     "custom": {}
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "postgres",
+      "uid": "analytics"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT count(*) AS n FROM monitoring.job_runs WHERE status='failed' AND finished_at>now()-interval '24 hours'"
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "title": "Événements reçus par minute",
+   "description": "",
+   "type": "timeseries",
+   "datasource": {
+    "type": "postgres",
+    "uid": "analytics"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "blue",
+        "value": null
+       }
+      ]
+     },
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "fillOpacity": 12,
+      "lineWidth": 2,
+      "showPoints": "auto"
+     }
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "postgres",
+      "uid": "analytics"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "time_series",
+     "rawSql": "SELECT $__timeGroupAlias(finished_at,'1m',0), sum(events) AS \"événements/min\" FROM monitoring.stream_batches WHERE $__timeFilter(finished_at) GROUP BY 1 ORDER BY 1"
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "title": "Débit d'ingestion",
+   "description": "Événements traités par seconde de calcul, par micro-lot",
+   "type": "timeseries",
+   "datasource": {
+    "type": "postgres",
+    "uid": "analytics"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 4,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "blue",
+        "value": null
+       }
+      ]
+     },
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "fillOpacity": 12,
+      "lineWidth": 2,
+      "showPoints": "auto"
+     }
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "postgres",
+      "uid": "analytics"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "time_series",
+     "rawSql": "SELECT finished_at AS time, events*1000.0/nullif(duration_ms,0) AS \"événements/s\" FROM monitoring.stream_batches WHERE $__timeFilter(finished_at) ORDER BY 1"
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "title": "Retard du pipeline dans le temps",
+   "description": "",
+   "type": "timeseries",
+   "datasource": {
+    "type": "postgres",
+    "uid": "analytics"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 12,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "blue",
+        "value": null
+       }
+      ]
+     },
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "fillOpacity": 12,
+      "lineWidth": 2,
+      "showPoints": "auto"
+     }
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "postgres",
+      "uid": "analytics"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "time_series",
+     "rawSql": "SELECT finished_at AS time, lag_seconds AS \"retard\" FROM monitoring.stream_batches WHERE $__timeFilter(finished_at) ORDER BY 1"
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "title": "Évolution du backlog",
+   "description": "",
+   "type": "timeseries",
+   "datasource": {
+    "type": "postgres",
+    "uid": "analytics"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 12,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "blue",
+        "value": null
+       }
+      ]
+     },
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "fillOpacity": 12,
+      "lineWidth": 2,
+      "showPoints": "auto"
+     }
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "postgres",
+      "uid": "analytics"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "time_series",
+     "rawSql": "SELECT finished_at AS time, backlog AS \"tickets ouverts\" FROM monitoring.stream_batches WHERE $__timeFilter(finished_at) ORDER BY 1"
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "title": "Rejets et versions intermédiaires",
+   "description": "",
+   "type": "timeseries",
+   "datasource": {
+    "type": "postgres",
+    "uid": "analytics"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 12,
+    "w": 8,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "blue",
+        "value": null
+       }
+      ]
+     },
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "fillOpacity": 12,
+      "lineWidth": 2,
+      "showPoints": "auto"
+     }
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "postgres",
+      "uid": "analytics"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "time_series",
+     "rawSql": "SELECT $__timeGroupAlias(finished_at,'1m',0), sum(rejected) AS \"rejets\", sum(duplicates) AS \"doublons / versions\" FROM monitoring.stream_batches WHERE $__timeFilter(finished_at) GROUP BY 1 ORDER BY 1"
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "title": "Derniers traitements",
+   "description": "",
+   "type": "table",
+   "datasource": {
+    "type": "postgres",
+    "uid": "analytics"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 20,
+    "w": 12,
+    "h": 9
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "blue",
+        "value": null
+       }
+      ]
+     },
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {}
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "postgres",
+      "uid": "analytics"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT finished_at AS \"Fin\", job AS \"Traitement\", status AS \"État\", rows_processed AS \"Lignes\", round(extract(epoch FROM finished_at-started_at)::numeric,1) AS \"Durée (s)\", message AS \"Erreur\" FROM monitoring.job_runs ORDER BY finished_at DESC LIMIT 25"
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "title": "Contrôles qualité avec écarts (24 h)",
+   "description": "",
+   "type": "table",
+   "datasource": {
+    "type": "postgres",
+    "uid": "analytics"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 20,
+    "w": 12,
+    "h": 9
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "blue",
+        "value": null
+       }
+      ]
+     },
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {}
+    },
+    "overrides": []
+   },
+   "options": {},
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "postgres",
+      "uid": "analytics"
+     },
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT run_at AS \"Exécuté\", source AS \"Chemin\", table_name AS \"Table\", expectation AS \"Règle\", unexpected AS \"Écarts\", evaluated AS \"Lignes\" FROM monitoring.quality_results WHERE NOT success AND run_at>now()-interval '24 hours' ORDER BY run_at DESC LIMIT 50"
+    }
+   ]
+  }
+ ]
+}

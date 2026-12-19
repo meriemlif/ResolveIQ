@@ -1,0 +1,27 @@
+# Secrets et configuration locale
+.env
+*.local.*
+.secrets/
+
+# Données et artefacts générés (reproductibles par les scripts)
+data/
+lakehouse/
+checkpoints/
+mlruns/
+mlartifacts/
+logs/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+spark-warehouse/
+metastore_db/
+derby.log
+
+# Outils
+.vscode/
+.idea/
+.claude/

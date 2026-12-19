@@ -1,0 +1,27 @@
+# Référentiel métier unique : lu par le générateur, Spark, la qualité, le ML et le dashboard.
+# Les libellés sont ceux de SupportAI (app/classifier.py et app/main.py du PFA).
+
+# HYPOTHÈSES DE SIMULATION : ces délais ne sont pas des engagements contractuels réels.
+sla_hours:
+  "Élevée": 8
+  "Normale": 24
+  "Basse": 48
+
+categories: ["Livraison", "Paiement", "Retour", "Compte", "Produit", "Autre"]
+priorities: ["Basse", "Normale", "Élevée"]
+statuses: ["Ouvert", "En cours", "Résolu", "Fermé"]
+# Le canal n'existe pas dans SupportAI : attribut ajouté par la simulation.
+channels: ["web", "email", "chat", "telephone"]
+
+generation:
+  seed: 42
+  history_days: 540
+  profiles:
+    test: 1000
+    dev: 100000
+    scale: 1000000
+
+ml:
+  # Découpage temporel (jamais aléatoire) : entraînement, puis validation, puis test.
+  train_fraction: 0.70
+  validation_fraction: 0.15
