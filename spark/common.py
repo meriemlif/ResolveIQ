@@ -40,6 +40,9 @@ def session(app: str):
         .config("spark.sql.warehouse.dir", f"{DATA}/warehouse")
         .config("spark.local.dir", f"{DATA}/tmp")
         .config("spark.ui.enabled", "false")
+        .config("spark.ui.showConsoleProgress", "false")
+        # Journal Delta lu en 4 partitions au lieu de 50 : adapté à une seule machine.
+        .config("spark.databricks.delta.snapshotPartitions", "4")
         .getOrCreate()
     )
     spark.sparkContext.setLogLevel("ERROR")

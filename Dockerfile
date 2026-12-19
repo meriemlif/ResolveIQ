@@ -28,6 +28,9 @@ RUN set -eu; cd "$(python -c 'import pyspark,os; print(os.path.dirname(pyspark._
         org/postgresql/postgresql/42.7.4/postgresql-42.7.4.jar; \
     do curl -fsSLO --retry 3 "https://repo1.maven.org/maven2/$path"; done
 
+# MLflow 2.19 n'est pas compatible avec SQLAlchemy 2.1 ; le venv d'Airflow garde sa version.
+RUN pip install --no-cache-dir "SQLAlchemy==2.0.36"
+
 ENV PYTHONPATH=/app PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     PYSPARK_PYTHON=/usr/local/bin/python GX_ANALYTICS_ENABLED=false
 

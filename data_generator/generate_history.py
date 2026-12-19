@@ -58,8 +58,8 @@ def iso(seconds: np.ndarray) -> np.ndarray:
     return out
 
 
-def arrival_hours(rng, start: float, n_hours: int, n: int) -> np.ndarray:
-    """Nombre de tickets par heure : heure, jour, saison, croissance et chocs quotidiens."""
+def arrival_hours(rng, start: float, n_hours: int, n: int) -> tuple[np.ndarray, np.ndarray]:
+    """Tickets par heure et intensité attendue : heure, jour, saison, croissance et chocs quotidiens."""
     index = pd.to_datetime(start + np.arange(n_hours) * HOUR, unit="s", utc=True)
     by_hour = np.array([.15, .10, .08, .07, .08, .15, .35, .70, 1.2, 1.6, 1.8, 1.7,
                         1.4, 1.4, 1.6, 1.6, 1.5, 1.4, 1.3, 1.3, 1.2, 1.0, .65, .35])
@@ -69,11 +69,15 @@ def arrival_hours(rng, start: float, n_hours: int, n: int) -> np.ndarray:
     growth = np.linspace(.85, 1.15, n_hours)
     weights = (by_hour[index.hour] * by_day[index.dayofweek]
                * by_month[index.month - 1] * shocks * growth)
-    return rng.multinomial(n, weights / weights.sum())
+    return rng.multinomial(n, weights / weights.sum()), weights
 
 
 def queue_delay(arrivals: np.ndarray, start: float) -> np.ndarray:
-    """File d'attente simulée heure par heure : renvoie l'attente, en heures de travail moyen."""
+    """File d'attente simulée heure par heure : renvoie l'attente, en heures de travail moyen.
+
+    Calculée sur l'intensité attendue, pas sur les tickets tirés : l'échantillon de 1 000 tickets
+    décrit ainsi la même entreprise, avec les mêmes tensions, que celui d'un million.
+    """
     index = pd.to_datetime(start + np.arange(len(arrivals)) * HOUR, unit="s", utc=True)
     opened = np.where((index.hour >= 8) & (index.hour < 20), 1.75, .28)
     opened = opened * np.where(index.dayofweek >= 5, .72, 1.08)
@@ -92,11 +96,11 @@ def build(n: int, seed: int, as_of: float, days: int) -> dict[str, pd.DataFrame]
     rng = np.random.default_rng(seed)
     n_hours = days * 24
     start = np.floor(as_of / HOUR) * HOUR - n_hours * HOUR
-    arrivals = arrival_hours(rng, start, n_hours, n)
+    arrivals, intensity = arrival_hours(rng, start, n_hours, n)
     hour_index = np.repeat(np.arange(n_hours), arrivals)
     created = np.sort(start + (hour_index + rng.random(n)) * HOUR)
     hour_index = ((created - start) // HOUR).astype(int)
-    wait = queue_delay(arrivals, start)[hour_index]
+    wait = queue_delay(intensity, start)[hour_index]
 
     cat = rng.choice(6, n, p=CATEGORY_WEIGHTS)
     draw = rng.random(n)[:, None]

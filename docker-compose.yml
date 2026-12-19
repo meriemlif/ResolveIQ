@@ -68,6 +68,7 @@ services:
   #   docker compose run --rm jobs python -m spark.jobs.bronze_batch
   jobs:
     <<: *platform
+    build: .
     profiles: ["jobs"]
     environment: *platform-env
     mem_limit: 4g

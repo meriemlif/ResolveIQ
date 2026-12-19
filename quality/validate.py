@@ -13,20 +13,26 @@ def run_suite(df, table: str, source: str, html: bool = True) -> list[dict]:
     batch = (context.data_sources.add_spark("spark").add_dataframe_asset(table)
              .add_batch_definition_whole_dataframe("lot")
              .get_batch(batch_parameters={"dataframe": df}))
-    suite = gx.ExpectationSuite(name=f"silver_entree_{table}")
-    suite.add_expectation(gx.expectations.ExpectTableColumnsToMatchSet(
-        column_set=expected_columns(table), exact_match=False))
-    for rule in rules(table):
-        suite.add_expectation(
-            getattr(gx.expectations, rule.expectation)(column=rule.column, **rule.kwargs))
+    # Règles passées au constructeur : add_expectation() écarte sans le dire une règle dont les
+    # paramètres sont identiques à ceux d'une autre (présence et unicité de « id », par exemple).
+    suite = gx.ExpectationSuite(name=f"silver_entree_{table}", expectations=[
+        gx.expectations.ExpectTableColumnsToMatchSet(
+            column_set=expected_columns(table), exact_match=False, meta={"rule": "schema_respecte"}),
+        *[getattr(gx.expectations, rule.expectation)(
+            column=rule.column, meta={"rule": rule.name}, **rule.kwargs) for rule in rules(table)]])
     outcome = batch.validate(suite)
+    missing = ({rule.name for rule in rules(table)}
+               - {item.expectation_config.meta["rule"] for item in outcome.results})
+    if missing:
+        raise RuntimeError(f"Règles non évaluées par Great Expectations : {sorted(missing)}")
 
-    names = ["schema_respecte"] + [rule.name for rule in rules(table)]
+    # Great Expectations réordonne ses résultats : on les relie à leur règle par l'étiquette.
     results = []
-    for name, item in zip(names, outcome.results):
+    for item in outcome.results:
         detail = item.result or {}
         results.append({
-            "expectation": name, "column": item.expectation_config.kwargs.get("column"),
+            "expectation": item.expectation_config.meta["rule"],
+            "column": item.expectation_config.kwargs.get("column"),
             "success": bool(item.success), "evaluated": detail.get("element_count"),
             "unexpected": detail.get("unexpected_count"),
             "percent": detail.get("unexpected_percent")})
@@ -49,9 +55,12 @@ def expected_columns(table: str) -> list[str]:
 
 def write_html(outcome, name: str) -> None:
     """Rapport « Data Docs » autonome, rendu par Great Expectations."""
+    from great_expectations.core.run_identifier import RunIdentifier
     from great_expectations.render.renderer import ValidationResultsPageRenderer
     from great_expectations.render.view import DefaultJinjaPageView
 
+    # Validation directe d'un lot : l'identifiant d'exécution attendu par le rendu est à fournir.
+    outcome.meta["run_id"] = RunIdentifier(run_name=name, run_time=datetime.now(timezone.utc))
     folder = Path(REPORTS) / "quality"
     folder.mkdir(parents=True, exist_ok=True)
     page = DefaultJinjaPageView().render(ValidationResultsPageRenderer().render(outcome))

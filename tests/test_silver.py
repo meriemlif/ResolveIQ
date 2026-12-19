@@ -67,3 +67,10 @@ def test_great_expectations_and_quarantine_count_the_same_rows(spark):
     for rule in rules("tickets"):
         if rule.valid_sql:
             assert measured[rule.name] == df.filter(~F.expr(rule.valid_sql)).count(), rule.name
+
+
+def test_every_rule_is_evaluated_including_uniqueness(spark):
+    df = typed(raw(spark, {}, {}, {"id": "2"}), "tickets").drop("_raw", *META)
+    measured = {r["expectation"]: r for r in run_suite(df, "tickets", "x", html=False)}
+    assert set(measured) == {r.name for r in rules("tickets")} | {"schema_respecte"}
+    assert measured["id_unique"]["unexpected"] == 2 and not measured["id_unique"]["success"]

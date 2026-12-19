@@ -1,0 +1,53 @@
+# Catalogue de métadonnées. spark/jobs/catalog.py le complète avec les schémas et volumes
+# RÉELS des tables Delta, et signale toute table non documentée.
+# classification : public | interne | confidentiel (donnée pseudonymisée ou brute d'un client)
+tables:
+  bronze.tickets_batch: {grain: "une ligne de l'export historique", source: "fichiers landing", classification: confidentiel, retention_days: 365, description: "Tickets bruts, colonnes en texte, sans correction"}
+  bronze.ticket_events_batch: {grain: "un événement exporté", source: "fichiers landing", classification: confidentiel, retention_days: 365, description: "Historique brut des actions sur les tickets"}
+  bronze.feedbacks_batch: {grain: "une évaluation exportée", source: "fichiers landing", classification: confidentiel, retention_days: 365, description: "Évaluations brutes"}
+  bronze.cdc: {grain: "un message Kafka", source: "Debezium via Kafka", classification: confidentiel, retention_days: 365, description: "Messages CDC intacts avec topic, partition et offset"}
+  silver.tickets: {grain: "un ticket, dernière version connue", source: "bronze.tickets_batch + bronze.cdc", classification: confidentiel, retention_days: 1095, description: "Tickets typés, dédupliqués, pseudonymisés, sans texte libre"}
+  silver.ticket_events: {grain: "un événement", source: "bronze.ticket_events_batch + bronze.cdc", classification: interne, retention_days: 1095, description: "Événements valides"}
+  silver.feedbacks: {grain: "une évaluation", source: "bronze.feedbacks_batch + bronze.cdc", classification: confidentiel, retention_days: 1095, description: "Notes valides de 1 à 5"}
+  silver.quarantine: {grain: "une ligne rejetée", source: "toutes les tables Bronze", classification: confidentiel, retention_days: 90, description: "Lignes fautives avec motifs et contenu d'origine"}
+  gold.fact_tickets: {grain: "un ticket", source: "silver.*", classification: confidentiel, retention_days: 1095, description: "Fait central : délais, verdict SLA, chemin d'ingestion"}
+  gold.fact_ticket_events: {grain: "un événement de ticket", source: "silver.ticket_events", classification: interne, retention_days: 1095, description: "Activité sur les tickets"}
+  gold.fact_predictions: {grain: "un ticket × une version de modèle", source: "gold.ml_features + modèle MLlib", classification: interne, retention_days: 1095, description: "Scores émis, jamais réécrits"}
+  gold.dim_date: {grain: "un jour", source: "gold.fact_tickets", classification: public, retention_days: 1095, description: "Calendrier"}
+  gold.dim_categorie: {grain: "une catégorie", source: "config/platform.yml", classification: public, retention_days: 1095, description: "Catégories SupportAI"}
+  gold.dim_priorite: {grain: "une priorité", source: "config/platform.yml", classification: public, retention_days: 1095, description: "Priorités et délais SLA de simulation"}
+  gold.dim_statut: {grain: "un statut", source: "config/platform.yml", classification: public, retention_days: 1095, description: "Statuts SupportAI"}
+  gold.dim_agent: {grain: "un conseiller", source: "gold.fact_tickets", classification: interne, retention_days: 1095, description: "Conseillers désignés par un numéro"}
+  gold.ml_features: {grain: "un ticket", source: "gold.fact_tickets", classification: interne, retention_days: 1095, description: "Variables connues à la création, sans fuite"}
+  gold.cube_tickets: {grain: "mois × catégorie × priorité, sous-totaux compris", source: "gold.fact_tickets", classification: interne, retention_days: 1095, description: "Cube Spark SQL (CUBE)"}
+  gold.rollup_temps: {grain: "année > mois > jour", source: "gold.fact_tickets", classification: interne, retention_days: 1095, description: "Hiérarchie temporelle (ROLLUP)"}
+  gold.kpi_global: {grain: "une ligne", source: "gold.fact_tickets", classification: interne, retention_days: 1095, description: "Indicateurs globaux"}
+  gold.kpi_daily: {grain: "jour × catégorie × priorité", source: "gold.fact_tickets", classification: interne, retention_days: 1095, description: "Indicateurs journaliers"}
+  gold.kpi_agent: {grain: "un conseiller", source: "gold.fact_tickets", classification: interne, retention_days: 1095, description: "Performance par conseiller"}
+  gold.reconciliation: {grain: "un chemin d'ingestion", source: "bronze.* + gold.fact_tickets", classification: interne, retention_days: 1095, description: "Tickets vus par le batch, le flux ou les deux"}
+  gold.data_quality: {grain: "une ligne", source: "bronze.* + silver.*", classification: interne, retention_days: 1095, description: "Bilan des lignes reçues, valides et rejetées"}
+  gold.quarantine_reasons: {grain: "un motif de rejet", source: "silver.quarantine", classification: interne, retention_days: 1095, description: "Répartition des rejets"}
+  gold.tickets_a_risque: {grain: "un ticket ouvert", source: "gold.fact_predictions + gold.fact_tickets", classification: interne, retention_days: 1095, description: "Liste de travail du responsable"}
+  gold.ml_metrics: {grain: "un modèle évalué", source: "ml/train.py", classification: interne, retention_days: 1095, description: "Mesures sur le jeu de test"}
+  gold.ml_confusion: {grain: "un modèle évalué", source: "ml/train.py", classification: interne, retention_days: 1095, description: "Matrices de confusion"}
+  gold.ml_importance: {grain: "une variable", source: "ml/train.py", classification: interne, retention_days: 1095, description: "Poids des variables du modèle retenu"}
+  gold.ml_datasets: {grain: "un jeu de données", source: "ml/train.py", classification: interne, retention_days: 1095, description: "Taille et taux de dépassement par jeu"}
+
+columns:
+  client_key: "Pseudonyme du client (SHA-256 avec clé secrète). Donnée personnelle au sens du RGPD."
+  owner_id: "Identifiant client d'origine, présent seulement dans Bronze et la quarantaine."
+  description: "Texte libre du client, présent seulement dans Bronze et la quarantaine."
+  description_length: "Nombre de caractères de la description ; remplace le texte dans Silver."
+  initial_priority: "Priorité à la création, retrouvée à partir des événements de changement."
+  first_resolved_at: "Première réponse de résolution ; une réouverture ne l'efface pas."
+  resolution_hours: "Heures entre la création et la première résolution."
+  sla_due_at: "Création + délai SLA de la priorité initiale."
+  sla_breached: "1 dépassé, 0 respecté, NULL si le ticket est ouvert et encore dans les délais."
+  open_tickets: "Tickets non résolus au début de l'heure de création."
+  arrivals_24h: "Tickets créés pendant les 24 heures précédant l'heure de création."
+  net_load_24h: "Créations moins résolutions sur ces 24 heures."
+  recent_breach_rate: "Part de dépassements parmi les verdicts connus des 48 heures précédentes."
+  risk_score: "Probabilité de dépassement estimée par le modèle (0 à 1)."
+  ingestion_path: "Chemin ayant vu le ticket : batch, streaming ou batch+streaming."
+  _source: "Chemin d'ingestion de la ligne."
+  _ingested_at: "Horodatage d'ingestion (UTC)."
