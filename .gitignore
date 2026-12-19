@@ -25,3 +25,7 @@ derby.log
 .vscode/
 .idea/
 .claude/
+
+# Interface
+node_modules/
+frontend/dist/

@@ -1,0 +1,20 @@
+# ResolveIQ : interface React compilée, servie par l'API FastAPI (une seule origine, un seul port).
+FROM node:22-alpine AS ui
+WORKDIR /ui
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
+FROM python:3.11-slim-bookworm
+COPY requirements/api.txt /tmp/api.txt
+RUN pip install --no-cache-dir -r /tmp/api.txt
+ENV PYTHONPATH=/app PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PLATFORM_CONFIG=/app/config/platform.yml
+RUN useradd --uid 10001 --create-home web
+COPY config/ /app/config/
+COPY decision/ /app/decision/
+COPY api/ /app/api/
+COPY --from=ui /ui/dist /srv/dist
+USER web
+WORKDIR /app
+CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-server-header"]
