@@ -53,7 +53,7 @@ def main() -> None:
         while not (found := probe()):
             if time.monotonic() - start > args.timeout:
                 raise SystemExit(f"{name} : ticket {ticket} toujours absent après {args.timeout} s")
-            time.sleep(1)
+            time.sleep(3)
         print(f"[{time.monotonic() - start:5.1f} s] {name} : {found[0]}", flush=True)
 
 

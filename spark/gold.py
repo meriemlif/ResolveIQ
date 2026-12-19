@@ -3,6 +3,8 @@
 Silver contient déjà la fusion des deux chemins (une ligne par ticket, dernière version) ;
 Gold la matérialise et mesure la contribution de chaque chemin.
 """
+import time
+
 from pyspark.sql import DataFrame, SparkSession
 
 from spark.common import conf, connect, exists, table
@@ -16,10 +18,11 @@ def register(spark: SparkSession) -> None:
 
 
 def save(df: DataFrame, name: str) -> DataFrame:
-    path = table("gold", name)
+    path, started = table("gold", name), time.monotonic()
     (df.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(path))
     saved = df.sparkSession.read.format("delta").load(path)
     saved.createOrReplaceTempView(name)
+    print(f"  gold/{name} : {time.monotonic() - started:.1f} s", flush=True)
     return saved
 
 
@@ -38,7 +41,7 @@ def paths_seen(spark: SparkSession) -> None:
     """).createOrReplaceTempView("paths_seen")
 
 
-def facts(spark: SparkSession) -> None:
+def ticket_facts(spark: SparkSession) -> None:
     paths_seen(spark)
     # Grain : un ticket. Le SLA court de la création à la PREMIÈRE résolution et
     # s'évalue sur la priorité INITIALE, connue à la création.
@@ -79,6 +82,8 @@ def facts(spark: SparkSession) -> None:
         FROM due d LEFT JOIN paths_seen p ON p.ticket_id = d.id
     """), "fact_tickets")
 
+
+def event_facts(spark: SparkSession) -> None:
     # Grain : un événement de ticket.
     save(spark.sql("""
         SELECT id AS event_id, ticket_id, cast(date_format(created_at, 'yyyyMMdd') AS int) AS date_key,
@@ -172,7 +177,19 @@ MEASURES = """
 """
 
 
+def live_indicators(spark: SparkSession) -> None:
+    """Indicateurs rafraîchis à chaque passage du flux."""
+    save(spark.sql(f"SELECT *, current_timestamp() AS calcule_le FROM (SELECT {MEASURES} FROM fact_tickets)"),
+         "kpi_global")
+    save(spark.sql("""
+        SELECT ingestion_path, count(*) AS tickets, count_if(last_source = 'streaming') AS derniere_version_flux,
+               max(updated_at) AS derniere_mise_a_jour, current_timestamp() AS calcule_le
+        FROM fact_tickets GROUP BY ingestion_path
+    """), "reconciliation")
+
+
 def aggregates(spark: SparkSession) -> None:
+    live_indicators(spark)
     # Cube : toutes les combinaisons mois × catégorie × priorité, sous-totaux compris.
     save(spark.sql(f"""
         SELECT grouping_id(d.annee_mois, f.category, f.initial_priority) AS niveau,
@@ -188,8 +205,6 @@ def aggregates(spark: SparkSession) -> None:
         FROM fact_tickets f JOIN dim_date d ON d.date_key = f.date_key
         GROUP BY ROLLUP (d.annee, d.annee_mois, d.date)
     """), "rollup_temps")
-    save(spark.sql(f"SELECT *, current_timestamp() AS calcule_le FROM (SELECT {MEASURES} FROM fact_tickets)"),
-         "kpi_global")
     save(spark.sql(f"""
         SELECT d.date, f.category, f.initial_priority AS priority, {MEASURES}
         FROM fact_tickets f JOIN dim_date d ON d.date_key = f.date_key
@@ -199,11 +214,6 @@ def aggregates(spark: SparkSession) -> None:
         SELECT a.agent_id, a.libelle, {MEASURES}
         FROM fact_tickets f JOIN dim_agent a ON a.agent_id = f.agent_id GROUP BY a.agent_id, a.libelle
     """), "kpi_agent")
-    save(spark.sql("""
-        SELECT ingestion_path, count(*) AS tickets, count_if(last_source = 'streaming') AS derniere_version_flux,
-               max(updated_at) AS derniere_mise_a_jour, current_timestamp() AS calcule_le
-        FROM fact_tickets GROUP BY ingestion_path
-    """), "reconciliation")
 
 
 def quality_summary(spark: SparkSession) -> None:
@@ -251,7 +261,8 @@ def publish(spark: SparkSession, names: list[str]) -> None:
 
 def build_tables(spark: SparkSession) -> int:
     register(spark)
-    facts(spark)
+    ticket_facts(spark)
+    event_facts(spark)
     dimensions(spark)
     features(spark)
     return spark.table("fact_tickets").count()
@@ -264,6 +275,16 @@ def build_cube(spark: SparkSession) -> int:
     quality_summary(spark)
     publish(spark, SERVED)
     return spark.table("cube_tickets").count()
+
+
+def build_live(spark: SparkSession) -> int:
+    """Passage rapide du flux : mêmes fonctions que le calcul complet, sans cube ni dimensions."""
+    register(spark)
+    ticket_facts(spark)
+    features(spark)
+    live_indicators(spark)
+    publish(spark, ["kpi_global", "reconciliation"])
+    return spark.table("fact_tickets").count()
 
 
 def build(spark: SparkSession) -> int:

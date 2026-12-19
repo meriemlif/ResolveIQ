@@ -13,6 +13,7 @@ CREATE ROLE airflow LOGIN PASSWORD :'airflow_pw';
 CREATE ROLE mlflow LOGIN PASSWORD :'mlflow_pw';
 GRANT USAGE ON SCHEMA support TO source_app, cdc_reader;
 GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA support TO source_app;
+GRANT USAGE ON SEQUENCE support.live_id TO source_app;
 GRANT SELECT ON ALL TABLES IN SCHEMA support TO cdc_reader;
 CREATE DATABASE analytics OWNER analytics;
 CREATE DATABASE airflow OWNER airflow;

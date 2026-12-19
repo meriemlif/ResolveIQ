@@ -3,7 +3,9 @@
 - Bronze conserve chaque message Kafka intact, avec sa partition et son offset ;
 - le checkpoint reprend où le traitement s'est arrêté ; txnAppId/txnVersion empêchent Delta
   d'écrire deux fois un micro-lot rejoué, et le MERGE Silver est idempotent ;
-- Gold est recalculé au plus toutes les GOLD_EVERY secondes, par le même code que le batch.
+- les faits, variables, KPI globaux et scores suivent chaque micro-lot ; le cube, les dimensions
+  et les agrégats détaillés sont recalculés toutes les GOLD_FULL_EVERY secondes. Le code est
+  celui du batch dans les deux cas.
 """
 import argparse
 import os
@@ -13,17 +15,19 @@ from datetime import datetime, timezone
 from pyspark.sql import functions as F
 
 from spark.common import CHECKPOINTS, exists, insert, job_run, lake_lock, session, table
-from spark.gold import build
+from spark.gold import build, build_live
 from spark.silver import SCHEMAS, forget, to_silver
 
-GOLD_EVERY = int(os.environ.get("GOLD_EVERY", "60"))
+GOLD_FULL_EVERY = int(os.environ.get("GOLD_FULL_EVERY", "600"))
 COLUMNS = ["batch_id", "finished_at", "events", "rejected", "duplicates", "duration_ms",
            "lag_seconds", "backlog"]
 
 
 class Processor:
     def __init__(self, spark):
-        self.spark, self.last_gold, self.dirty = spark, 0.0, False
+        # Premier calcul complet différé : le batch vient de le faire au démarrage.
+        self.spark, self.last_full = spark, time.monotonic()
+        self.dirty = self.stale = False
 
     def __call__(self, batch, batch_id: int) -> None:
         started = time.monotonic()
@@ -63,7 +67,7 @@ class Processor:
         insert("monitoring.stream_batches", COLUMNS, [(
             batch_id, datetime.now(timezone.utc), events, rejected, duplicates,
             int((time.monotonic() - started) * 1000), lag, self.backlog())])
-        self.dirty = True
+        self.dirty = self.stale = True
         print(f"micro-lot {batch_id} : {events} événements, {rejected} rejetés, "
               f"{duplicates} versions intermédiaires, retard {lag or 0:.1f} s", flush=True)
 
@@ -75,13 +79,20 @@ class Processor:
                 .filter(F.col("status").isin("Ouvert", "En cours")).count())
 
     def refresh_gold(self) -> None:
-        ready = all(exists(self.spark, table("silver", n)) for n in SCHEMAS)
-        if not self.dirty or not ready or time.monotonic() - self.last_gold < GOLD_EVERY:
+        if not all(exists(self.spark, table("silver", n)) for n in SCHEMAS):
             return
-        with job_run("gold_streaming") as report:
-            report["rows"] = build(self.spark)
+        never = not exists(self.spark, table("gold", "cube_tickets"))
+        if self.stale and (never or time.monotonic() - self.last_full >= GOLD_FULL_EVERY):
+            self.run("gold_streaming_complet", build)
+            self.last_full, self.stale, self.dirty = time.monotonic(), False, False
+        elif self.dirty:
+            self.run("gold_streaming", build_live)
+            self.dirty = False
+
+    def run(self, name: str, builder) -> None:
+        with job_run(name) as report:
+            report["rows"] = builder(self.spark)
             score_if_possible(self.spark)
-        self.last_gold, self.dirty = time.monotonic(), False
 
 
 def score_if_possible(spark) -> None:

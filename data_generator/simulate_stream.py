@@ -18,23 +18,17 @@ from spark.common import connect
 class Simulator:
     def __init__(self, cur, seed: int | None):
         self.cur, self.rng = cur, random.Random(seed)
-        self.next_id = {}
-        for name in ("tickets", "ticket_events", "feedbacks"):
-            cur.execute(f"SELECT coalesce(max(id), 0) FROM support.{name}")
-            # Plage réservée au flux : aucune collision avec les identifiants de l'historique.
-            self.next_id[name] = max(cur.fetchone()[0] + 1, 1_000_000_001)
         self.counts: dict[str, int] = {}
 
-    def new_id(self, name: str) -> int:
-        value = self.next_id[name]
-        self.next_id[name] += 1
-        return value
+    def new_id(self) -> int:
+        self.cur.execute("SELECT nextval('support.live_id')")
+        return self.cur.fetchone()[0]
 
     def event(self, ticket: int, actor: int, action: str, detail: str | None = None) -> None:
         self.cur.execute(
             "INSERT INTO support.ticket_events (id, ticket_id, actor_id, action, detail, created_at)"
             " VALUES (%s, %s, %s, %s, %s, clock_timestamp())",
-            (self.new_id("ticket_events"), ticket, actor, action, detail))
+            (self.new_id(), ticket, actor, action, detail))
         self.counts[action] = self.counts.get(action, 0) + 1
 
     def pick(self, condition: str):
@@ -47,7 +41,7 @@ class Simulator:
         category = category or self.rng.choices(CATEGORIES, CATEGORY_WEIGHTS)[0]
         weights = PRIORITY_WEIGHTS[CATEGORIES.index(category)]
         priority = priority or self.rng.choices(PRIORITIES, weights)[0]
-        ticket, owner = self.new_id("tickets"), self.rng.randint(1000, 5000)
+        ticket, owner = self.new_id(), self.rng.randint(1000, 5000)
         size = int(np.clip(round(1.2 + 1.9 * self.rng.lognormvariate(0, .65)), 1, 14))
         text = " ".join(SENTENCES[i % len(SENTENCES)] for i in range(size))
         self.cur.execute(
@@ -95,7 +89,7 @@ class Simulator:
             self.cur.execute(
                 "INSERT INTO support.feedbacks (id, ticket_id, client_id, agent_id, rating, created_at)"
                 " VALUES (%s, %s, %s, %s, %s, clock_timestamp())",
-                (self.new_id("feedbacks"), row[0], row[1], row[2], rating))
+                (self.new_id(), row[0], row[1], row[2], rating))
             self.counts["évaluation"] = self.counts.get("évaluation", 0) + 1
 
 

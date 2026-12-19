@@ -48,6 +48,9 @@ CREATE TABLE support.feedbacks (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Identifiants du flux : plage séparée de l'historique, sûre avec plusieurs simulateurs.
+CREATE SEQUENCE support.live_id START 1000000001;
+
 -- Debezium reçoit ainsi l'image complète de la ligne avant modification.
 ALTER TABLE support.tickets REPLICA IDENTITY FULL;
 

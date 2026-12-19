@@ -94,9 +94,10 @@ services:
     networks: [bigdata]
     mem_limit: 768m
     healthcheck:
-      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
-      interval: 10s
-      timeout: 10s
+      # Test de port en bash : l'outil Kafka lancerait une machine Java à chaque contrôle.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/kafka/9092"]
+      interval: 5s
+      timeout: 5s
       retries: 20
 
   connect:
@@ -132,11 +133,11 @@ services:
     environment:
       <<: *platform-env
       SPARK_DRIVER_MEMORY: 1g
-      SPARK_CORES: "2"
+      SPARK_CORES: "4"
     depends_on:
       connect: {condition: service_healthy}
     restart: on-failure:5
-    mem_limit: 1792m
+    mem_limit: 2304m
 
   airflow:
     <<: *platform
@@ -145,6 +146,7 @@ services:
     environment:
       <<: *platform-env
       AIRFLOW_HOME: /opt/airflow
+      SPARK_DRIVER_MEMORY: 1500m   # le flux Spark tourne en même temps
       AIRFLOW__CORE__DAGS_FOLDER: /app/airflow/dags
       AIRFLOW__CORE__LOAD_EXAMPLES: "false"
       AIRFLOW__CORE__EXECUTOR: LocalExecutor
@@ -159,7 +161,7 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
       mlflow: {condition: service_healthy}
-    mem_limit: 4608m
+    mem_limit: 3584m
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
       interval: 10s
