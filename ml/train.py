@@ -1,9 +1,14 @@
 """Entraîne et évalue les modèles Spark MLlib de risque SLA, avec suivi MLflow.
 
-Découpage TEMPOREL : on apprend sur le passé et on teste sur la période la plus récente.
-Le seuil de décision et le choix du modèle se font sur la validation ; le test ne sert
-qu'à la mesure finale.
+Protocole : modèles, hyperparamètres et seuils sont choisis sur trois validations temporelles
+successives (origine glissante), à l'intérieur des 85 % de tickets les plus anciens. Le modèle retenu
+est réappris sur toute cette période puis mesuré sur les 15 % les plus récents.
+L'évaluation finale indépendante se fait sur un historique réservé : python -m ml.holdout.
+
+    python -m ml.train               entraînement complet
+    python -m ml.train --explorer    grille d'hyperparamètres (validation seulement, rien n'est déployé)
 """
+import argparse
 import json
 import os
 import shutil
@@ -11,196 +16,316 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import mlflow
-from pyspark.ml import Pipeline
-from pyspark.ml.classification import LogisticRegression, RandomForestClassifier
-from pyspark.ml.evaluation import BinaryClassificationEvaluator
-from pyspark.ml.feature import (OneHotEncoder, SQLTransformer, StandardScaler, StringIndexer,
-                                VectorAssembler)
-from pyspark.ml.functions import vector_to_array
+from pyspark.ml.classification import GBTClassifier, LogisticRegression, RandomForestClassifier
 from pyspark.sql import functions as F
 
+from decision.backtest import compare
+from ml import landmark
+from ml.evaluation import (areas, at_k, calibration, calibration_error, curve, rates, scored,
+                           segments, thresholds)
+from ml.explain import publish_document
+from ml.features import BASE, ENRICHED, INITIAL, feature_names, pipeline
 from spark.common import DATA, conf, job_run, session, table
 from spark.gold import publish, save
 
-CATEGORICAL = ["category", "initial_priority", "channel"]
-CYCLIC = ["hour", "weekday"]
-NUMERIC = ["is_weekend", "description_missing", "log_description", "open_tickets", "arrivals_24h",
-           "net_load_24h", "recent_breach_rate"]
 MODEL_DIR = f"{DATA}/models"
+REGISTRY = "supportai-risque-sla"
+SIMPLE, RICH = "Régression logistique", "Régression logistique enrichie"
+EXPLAINABLE = (SIMPLE, RICH)
 
 
-def pipeline(classifier) -> Pipeline:
-    return Pipeline(stages=[
-        SQLTransformer(statement="SELECT *, log1p(description_length) AS log_description FROM __THIS__"),
-        StringIndexer(inputCols=CATEGORICAL, outputCols=[f"{c}_idx" for c in CATEGORICAL],
-                      handleInvalid="keep"),
-        OneHotEncoder(inputCols=[f"{c}_idx" for c in CATEGORICAL] + CYCLIC,
-                      outputCols=[f"{c}_vec" for c in CATEGORICAL + CYCLIC], handleInvalid="keep"),
-        VectorAssembler(inputCols=NUMERIC, outputCol="numeric_raw"),
-        StandardScaler(inputCol="numeric_raw", outputCol="numeric_vec", withMean=True),
-        VectorAssembler(inputCols=[f"{c}_vec" for c in CATEGORICAL + CYCLIC] + ["numeric_vec"],
-                        outputCol="features"),
-        classifier,
-    ])
+def labelled(spark):
+    return (spark.read.format("delta").load(table("gold", "ml_features"))
+            .filter("label_is_final AND sla_breached IS NOT NULL")
+            .withColumn("_t", F.unix_timestamp("created_at").cast("double"))
+            .withColumn("_due", F.unix_timestamp("sla_due_at").cast("double")))
 
 
-def temporal_split(df):
+def window(df, start: float | None, end: float):
+    """Tickets créés dans la fenêtre et dont le verdict était connu à sa fin (embargo)."""
+    part = df.filter((F.col("_t") < end) & (F.col("_due") <= end))
+    return part if start is None else part.filter(F.col("_t") >= start)
+
+
+def classifiers() -> dict:
     c = conf()["ml"]
-    bounds = [c["train_fraction"], c["train_fraction"] + c["validation_fraction"]]
-    stamped = df.withColumn("_t", F.unix_timestamp("created_at").cast("double"))
-    t1, t2 = stamped.approxQuantile("_t", bounds, 0.001)
-    due = F.unix_timestamp("sla_due_at")
-    # Embargo : un ticket dont le verdict tombe après la frontière n'est pas appris.
-    return (stamped.filter((F.col("_t") < t1) & (due <= t1)),
-            stamped.filter((F.col("_t") >= t1) & (F.col("_t") < t2) & (due <= t2)),
-            stamped.filter(F.col("_t") >= t2), t1, t2)
+    label = {"labelCol": "sla_breached"}
+    return {SIMPLE: (LogisticRegression(**label, **c["logistic"]), INITIAL),
+            RICH: (LogisticRegression(**label, **c["logistic"]), ENRICHED),
+            "Random Forest": (RandomForestClassifier(**label, **c["forest"], seed=42), BASE),
+            "Gradient Boosting": (GBTClassifier(**label, **c["boosting"], seed=42), BASE)}
 
 
-def scored(model, df):
-    return model.transform(df).select(
-        F.col("sla_breached").cast("double").alias("label"),
-        vector_to_array("probability")[1].alias("score")).persist()
-
-
-def confusion(pred, threshold: float) -> dict:
-    flag, label = F.col("score") >= threshold, F.col("label") == 1
-    row = pred.select(F.count_if(flag & label).alias("tp"), F.count_if(flag & ~label).alias("fp"),
-                      F.count_if(~flag & label).alias("fn"),
-                      F.count_if(~flag & ~label).alias("tn")).first()
-    return row.asDict()
-
-
-def from_confusion(c: dict) -> dict:
-    tp, fp, fn, tn = c["tp"], c["fp"], c["fn"], c["tn"]
-    precision = tp / (tp + fp) if tp + fp else 0.0
-    recall = tp / (tp + fn) if tp + fn else 0.0
-    return {"accuracy": (tp + tn) / max(1, tp + fp + fn + tn), "precision": precision,
-            "recall": recall,
-            "f1": 2 * precision * recall / (precision + recall) if precision + recall else 0.0}
-
-
-def areas(pred) -> dict:
-    ev = BinaryClassificationEvaluator(rawPredictionCol="score", labelCol="label")
-    return {"roc_auc": ev.evaluate(pred, {ev.metricName: "areaUnderROC"}),
-            "pr_auc": ev.evaluate(pred, {ev.metricName: "areaUnderPR"})}
-
-
-def best_threshold(pred) -> float:
-    grid = [round(.05 * i, 2) for i in range(2, 17)]
-    return max(grid, key=lambda t: from_confusion(confusion(pred, t))["f1"])
-
-
-def rule_baseline(train, df):
-    """Référence simple : taux de dépassement historique par priorité et catégorie."""
-    rates = train.groupBy("category", "initial_priority").agg(
-        F.avg("sla_breached").alias("score"))
+def baseline(name: str, train, df):
+    """Références sans apprentissage automatique : taux global, ou par catégorie et priorité."""
     overall = train.agg(F.avg("sla_breached")).first()[0]
-    return (df.join(F.broadcast(rates), ["category", "initial_priority"], "left")
-            .select(F.col("sla_breached").cast("double").alias("label"),
-                    F.coalesce("score", F.lit(overall)).alias("score")).persist())
+    out = [F.col("sla_breached").cast("double").alias("label"), "ticket_id", "category",
+           "initial_priority", "created_at"]
+    if name == "Référence majoritaire":
+        return df.select(*out, F.lit(float(overall)).alias("score"))
+    by = train.groupBy("category", "initial_priority").agg(F.avg("sla_breached").alias("_r"))
+    return (df.join(F.broadcast(by), ["category", "initial_priority"], "left")
+            .select(*out, F.coalesce("_r", F.lit(overall)).alias("score")))
 
 
-def importances(model, sample) -> list[tuple[str, float]]:
-    attrs = model.transform(sample.limit(1)).schema["features"].metadata["ml_attr"]["attrs"]
-    names = {a["idx"]: a["name"] for group in attrs.values() for a in group}
-    last = model.stages[-1]
-    weights = (last.featureImportances if hasattr(last, "featureImportances")
-               else last.coefficients).toArray()
-    label = {f"numeric_vec_{i}": n for i, n in enumerate(NUMERIC)}
-    ranked = sorted(((label.get(names.get(i, ""), names.get(i, str(i))), float(w))
-                     for i, w in enumerate(weights)), key=lambda x: -abs(x[1]))
-    return ranked[:20]
+def out_of_fold(make, splits):
+    """Scores de validation : chaque ticket est noté par un modèle appris avant sa période."""
+    parts = [make(train, valid).withColumn("fold", F.lit(i))
+             for i, (train, valid) in enumerate(splits)]
+    out = parts[0]
+    for part in parts[1:]:
+        out = out.unionByName(part)
+    return out.persist()
+
+
+def mean_areas(pred) -> dict:
+    """Moyenne par validation : mélanger des périodes au taux de base différent fausserait l'aire."""
+    folds = [areas(pred.filter(F.col("fold") == i)) for i in range(len(conf()["ml"]["validation_folds"]))]
+    return {k: sum(f[k] for f in folds) / len(folds) for k in folds[0]}
+
+
+def days_of(pred) -> int:
+    return pred.select(F.to_date("created_at")).distinct().count()
+
+
+def explore(splits) -> None:
+    grid = [(f"LR {n} reg={r} enet={e}", LogisticRegression(
+                labelCol="sla_breached", maxIter=80, regParam=r, elasticNetParam=e), v)
+            for n, v in (("initiale", INITIAL), ("enrichie", ENRICHED))
+            for r, e in ((.0001, 0.), (.001, 0.), (.01, 0.), (.001, 1.))]
+    grid += [(f"RF profondeur={d} feuille={m}", RandomForestClassifier(
+                labelCol="sla_breached", numTrees=60, maxDepth=d, minInstancesPerNode=m,
+                subsamplingRate=.7, seed=42), BASE) for d, m in ((7, 50), (9, 20))]
+    grid += [(f"GBT profondeur={d} itérations={n}", GBTClassifier(
+                labelCol="sla_breached", maxDepth=d, maxIter=n, stepSize=.1, minInstancesPerNode=50,
+                seed=42), BASE) for d, n in ((3, 40), (4, 40))]
+    weighted = LogisticRegression(labelCol="sla_breached", maxIter=80, regParam=.001, weightCol="_w")
+    grid.append(("LR enrichie, classes pondérées", weighted, ENRICHED))
+    with mlflow.start_run(run_name="Exploration des hyperparamètres"):
+        for name, classifier, numeric in grid:
+            def make(train, valid, classifier=classifier, numeric=numeric):
+                rate = train.agg(F.avg("sla_breached")).first()[0]
+                train = train.withColumn("_w", F.when(F.col("sla_breached") == 1, .5 / rate)
+                                         .otherwise(.5 / (1 - rate)))
+                return scored(pipeline(classifier, numeric).fit(train), valid)
+            pred = out_of_fold(make, splits)
+            result = {**mean_areas(pred), "ece": calibration_error(calibration(pred))}
+            with mlflow.start_run(run_name=name, nested=True):
+                mlflow.log_params({"variables": len(numeric), **{
+                    p.name: v for p, v in classifier.extractParamMap().items()
+                    if isinstance(v, (int, float, str, bool))}})
+                mlflow.log_metrics({f"validation_{k}": v for k, v in result.items()})
+            print(f"{name:40s} " + " ".join(f"{k}={v:.4f}" for k, v in result.items()), flush=True)
+            pred.unpersist()
+
+
+def replay_frame(pred, facts):
+    """Tickets d'une période, en heures, pour rejouer les stratégies de priorisation."""
+    hours = lambda c: F.unix_timestamp(c) / 3600.0
+    never = F.lit(1e12)
+    return pred.select("ticket_id", "score", "label").join(facts, "ticket_id").select(
+        hours("created_at").alias("created"), hours("sla_due_at").alias("due"),
+        F.coalesce(hours("first_resolved_at"), never).alias("resolved"),
+        F.coalesce(hours("first_taken_at"), never).alias("taken"), "score",
+        F.col("initial_priority").alias("priority"), F.col("label").cast("int").alias("breached")
+    ).toPandas()
+
+
+METRICS = ["accuracy", "precision", "recall", "f1", "roc_auc", "pr_auc", "brier"]
+
+
+class Report:
+    """Accumule les résultats détaillés, puis les publie d'un bloc."""
+
+    TABLES = {
+        "ml_evaluation": "jeu string, modele string, version string, seuil double, lignes long, "
+                         "taux_depassement double, part_signalee double, "
+                         + ", ".join(f"{m} double" for m in METRICS) + ", ece double, "
+                         "precision_k double, rappel_k double, lift_k double, k int, retenu boolean",
+        "ml_courbes": "jeu string, modele string, seuil double, vp long, fp long, fn long, vn long",
+        "ml_calibration": "jeu string, modele string, tranche int, lignes long, score_moyen double, "
+                          "frequence_observee double",
+        "ml_segments": "jeu string, modele string, dimension string, valeur string, lignes long, "
+                       "taux_depassement double, part_signalee double, precision double, "
+                       "recall double, roc_auc double, pr_auc double, brier double",
+        "ml_priorisation": "jeu string, strategie string, capacite_heure int, interventions long, "
+                           "depassements_evites long, depassements_total long, "
+                           "precision_interventions double, part_evitee double, "
+                           "part_evitee_ponderee double",
+    }
+
+    def __init__(self):
+        self.rows = {name: [] for name in self.TABLES}
+
+    def add(self, jeu: str, name: str, version: str, pred, threshold: float, chosen: bool,
+            detail: bool = False, auc: dict | None = None) -> dict:
+        points, k = curve(pred), conf()["decision"]["daily_capacity"]
+        c = points[round(threshold * 100)]
+        total, bins = sum(c[x] for x in ("vp", "fp", "fn", "vn")), calibration(pred)
+        result = {**rates(c), **(auc or areas(pred)), "ece": calibration_error(bins), **at_k(pred, k)}
+        self.rows["ml_evaluation"].append((
+            jeu, name, version, threshold, total, (c["vp"] + c["fn"]) / total,
+            (c["vp"] + c["fp"]) / total, *[float(result[m]) for m in METRICS], float(result["ece"]),
+            result["precision_k"], result["recall_k"], result["lift_k"], k, chosen))
+        self.rows["ml_courbes"] += [(jeu, name, p["seuil"], p["vp"], p["fp"], p["fn"], p["vn"])
+                                    for p in points]
+        self.rows["ml_calibration"] += [(jeu, name, *b) for b in bins]
+        if detail:
+            self.rows["ml_segments"] += [(jeu, name, *s) for s in segments(pred, threshold)]
+        return {**result, "matrice": c}
+
+    def backtest(self, jeu: str, frame, model: dict) -> None:
+        columns = [c.split()[0] for c in self.TABLES["ml_priorisation"].split(", ")][1:]
+        for r in compare(frame, model, conf()["decision"]["action_lead_hours"]):
+            self.rows["ml_priorisation"].append((jeu, *[r[c] for c in columns]))
+            print(f"  {jeu} | {r['capacite_heure']}/h | {r['strategie']:28s} "
+                  f"précision={r['precision_interventions']:.3f} évités={r['part_evitee']:.3f} "
+                  f"pondéré={r['part_evitee_ponderee']:.3f}", flush=True)
+
+    def publish(self, spark, keep_other_sets: bool = False) -> None:
+        for name, schema in self.TABLES.items():
+            df = spark.createDataFrame(self.rows[name], schema)
+            if keep_other_sets:
+                old = spark.read.format("delta").load(table("gold", name))
+                df = old.join(df.select("jeu").distinct(), "jeu", "left_anti").unionByName(df)
+                df = spark.createDataFrame(df.collect(), schema)   # lu avant d'écraser la table
+            save(df, name)
+        publish(spark, list(self.TABLES))
+
+
+def choose(scores: dict[str, float]) -> str:
+    """Meilleur PR-AUC de validation, sauf si un modèle explicable est à moins d'une marge."""
+    best = max(scores, key=scores.get)
+    explainable = max((n for n in scores if n in EXPLAINABLE), key=scores.get)
+    margin = conf()["ml"]["explainability_margin"]
+    return explainable if scores[best] - scores[explainable] < margin else best
+
+
+def deploy(model, meta: dict, run_id: str) -> str:
+    """Archive le pipeline dans MLflow, l'enregistre comme « champion » et le rend actif."""
+    staging, current = Path(MODEL_DIR, "staging"), Path(MODEL_DIR, "current")
+    shutil.rmtree(staging, ignore_errors=True)
+    model.write().overwrite().save(str(staging / "pipeline"))
+    with mlflow.start_run(run_id=run_id):
+        mlflow.log_artifacts(str(staging / "pipeline"), "spark_model")
+        mlflow.log_dict(meta, "decision.json")
+        mlflow.set_tag("retenu", "oui")
+    client = mlflow.MlflowClient()
+    try:
+        client.create_registered_model(REGISTRY)
+    except mlflow.exceptions.MlflowException:
+        pass  # déjà créé par un entraînement précédent
+    version = str(client.create_model_version(
+        REGISTRY, f"runs:/{run_id}/spark_model", run_id).version)
+    client.set_registered_model_alias(REGISTRY, "champion", version)
+    (staging / "meta.json").write_text(
+        json.dumps({**meta, "version": version, "run_id": run_id}, ensure_ascii=False),
+        encoding="utf-8")
+    if current.exists():   # le modèle remplacé reste disponible pour les comparaisons
+        old = json.loads((current / "meta.json").read_text(encoding="utf-8"))["version"]
+        archive = Path(MODEL_DIR, f"archive-v{old}")
+        shutil.rmtree(archive, ignore_errors=True)
+        current.rename(archive)
+    staging.rename(current)
+    return version
 
 
 def main() -> None:
-    with job_run("ml_train") as report:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--explorer", action="store_true")
+    args = parser.parse_args()
+    with job_run("ml_explore" if args.explorer else "ml_train") as job:
         spark = session("ml-train")
-        data = (spark.read.format("delta").load(table("gold", "ml_features"))
-                .filter("label_is_final AND sla_breached IS NOT NULL"))
-        train, valid, test, t1, t2 = temporal_split(data)
-        train, valid, test = train.persist(), valid.persist(), test.persist()
-        sizes = {"train": train.count(), "validation": valid.count(), "test": test.count()}
-        if min(sizes.values()) < 30:
+        data = labelled(spark).persist()
+        c, d = conf()["ml"], conf()["decision"]
+        cut = c["train_fraction"] + c["validation_fraction"]
+        marks = sorted({x for fold in c["validation_folds"] for x in fold} | {cut})
+        at = dict(zip(marks, data.approxQuantile("_t", marks, 0.0005)))
+        end = at[cut]
+        splits = [(window(data, None, at[a]).persist(), window(data, at[a], at[b]).persist())
+                  for a, b in c["validation_folds"]]
+        dev, test = window(data, None, end).persist(), data.filter(F.col("_t") >= end).persist()
+        sizes = {"train": dev.count(), "validation": sum(v.count() for _, v in splits),
+                 "test": test.count()}
+        if min([t.count() for t, _ in splits] + [v.count() for _, v in splits] + [sizes["test"]]) < 30:
             raise ValueError(f"Volume insuffisant pour un découpage temporel : {sizes}")
-        report["rows"] = sum(sizes.values())
-        breach = {n: d.agg(F.avg("sla_breached")).first()[0]
-                  for n, d in (("train", train), ("validation", valid), ("test", test))}
-        print("Tailles :", sizes, "Taux de dépassement :", breach)
-
+        job["rows"] = data.count()
         mlflow.set_tracking_uri(os.environ["MLFLOW_TRACKING_URI"])
         mlflow.set_experiment("supportai-risque-sla")
-        common = {"seed": 42, "split": "temporel", "embargo": "échéance avant la frontière",
-                  "validation_from": datetime.fromtimestamp(t1, timezone.utc).isoformat(),
-                  "test_from": datetime.fromtimestamp(t2, timezone.utc).isoformat(),
-                  **{f"rows_{k}": v for k, v in sizes.items()}}
-        candidates = {
-            "Référence majoritaire": None,
-            "Référence par règle": None,
-            "Régression logistique": LogisticRegression(
-                labelCol="sla_breached", maxIter=60, regParam=.001, elasticNetParam=0.0),
-            "Random Forest": RandomForestClassifier(
-                labelCol="sla_breached", numTrees=60, maxDepth=9, minInstancesPerNode=20,
-                subsamplingRate=.7, seed=42),
-        }
-        metrics_rows, confusion_rows, fitted = [], [], {}
-        for name, classifier in candidates.items():
+        if args.explorer:
+            return explore(splits)
+
+        iso = lambda s: datetime.fromtimestamp(s, timezone.utc).isoformat()
+        span = data.agg(F.min("_t"), F.max("_t")).first()
+        common = {"seed": 42, "protocole": "origine glissante, 3 validations", "test_from": iso(end),
+                  "embargo": "échéance avant la frontière", **{f"rows_{k}": v for k, v in sizes.items()},
+                  **{f"validation_{i + 1}": f"{iso(at[a])} → {iso(at[b])}"
+                     for i, (a, b) in enumerate(c["validation_folds"])}}
+        strategy, models = d["threshold_strategy"], classifiers()
+        report, metrics_rows, confusion_rows, results = Report(), [], [], {}
+        for name in ["Référence majoritaire", "Référence par règle", *models]:
             with mlflow.start_run(run_name=name) as run:
-                if classifier is not None:
-                    model = pipeline(classifier).fit(train)
-                    on_valid, on_test = scored(model, valid), scored(model, test)
+                if name in models:
+                    classifier, numeric = models[name]
+                    oof = out_of_fold(
+                        lambda a, b: scored(pipeline(classifier, numeric).fit(a), b), splits)
+                    model = pipeline(classifier, numeric).fit(dev)
+                    on_test = scored(model, test).persist()
                     mlflow.log_params({p.name: v for p, v in classifier.extractParamMap().items()
                                        if isinstance(v, (int, float, str, bool))})
-                elif name == "Référence majoritaire":
-                    on_valid, on_test = [d.select(F.col("sla_breached").cast("double").alias("label"),
-                                                  F.lit(0.0).alias("score")).persist()
-                                         for d in (valid, test)]
                 else:
-                    on_valid, on_test = rule_baseline(train, valid), rule_baseline(train, test)
-                threshold = .5 if name == "Référence majoritaire" else best_threshold(on_valid)
-                valid_scores = {**from_confusion(confusion(on_valid, threshold)), **areas(on_valid)}
-                matrix = confusion(on_test, threshold)
-                result = {**from_confusion(matrix), **areas(on_test)}
-                mlflow.log_params({**common, "modele": name, "seuil": threshold})
-                mlflow.log_metrics({f"test_{k}": v for k, v in result.items()})
-                mlflow.log_metrics({f"validation_{k}": v for k, v in valid_scores.items()})
-                mlflow.log_dict(matrix, "matrice_confusion_test.json")
-                if classifier is not None:
-                    ranked = importances(model, train)
-                    mlflow.log_dict(dict(ranked), "variables_importantes.json")
-                    fitted[name] = (model, threshold, valid_scores["pr_auc"], run.info.run_id, ranked)
-                metrics_rows.append((name, threshold, *[float(result[k]) for k in (
-                    "accuracy", "precision", "recall", "f1", "roc_auc", "pr_auc")],
-                    float(valid_scores["pr_auc"]), run.info.run_id))
-                confusion_rows.append((name, *[int(matrix[k]) for k in ("tn", "fp", "fn", "tp")]))
-                print(f"{name:24s} seuil={threshold:.2f} "
-                      + " ".join(f"{k}={v:.4f}" for k, v in result.items()) + f" {matrix}")
+                    model, numeric = None, None
+                    oof = out_of_fold(lambda a, b: baseline(name, a, b), splits)
+                    on_test = baseline(name, dev, test).persist()
+                options = thresholds(curve(oof), days_of(oof), d)
+                threshold = options[strategy]
+                results[name] = {"model": model, "numeric": numeric, "oof": oof, "test": on_test,
+                                 "options": options, "run_id": run.info.run_id}
+                valid = report.add("validation", name, "", oof, threshold, False, name in models,
+                                   auc=mean_areas(oof))
+                final = report.add("test", name, "", on_test, threshold, False, name in models)
+                results[name]["pr_auc"] = valid["pr_auc"]
+                m = final.pop("matrice")
+                valid.pop("matrice")
+                mlflow.log_params({**common, "modele": name, "seuil": threshold,
+                                   "strategie_seuil": strategy,
+                                   **{f"seuil_{k}": v for k, v in options.items()}})
+                mlflow.log_metrics({f"validation_{k}": float(v) for k, v in valid.items()})
+                mlflow.log_metrics({f"test_{k}": float(v) for k, v in final.items()})
+                mlflow.log_dict({k: m[k] for k in ("vp", "fp", "fn", "vn")}, "matrice_confusion_test.json")
+                metrics_rows.append((name, threshold, *[float(final[k]) for k in METRICS[:6]],
+                                     float(valid["pr_auc"]), run.info.run_id))
+                confusion_rows.append((name, m["vn"], m["fp"], m["fn"], m["vp"]))
+                print(f"{name:32s} seuil={threshold:.2f} | validation "
+                      + " ".join(f"{k}={v:.4f}" for k, v in valid.items()) + "\n" + " " * 33
+                      + "test " + " ".join(f"{k}={v:.4f}" for k, v in final.items())
+                      + f" {m} {options}", flush=True)
 
         # Choix sur la validation uniquement.
-        chosen = max(fitted, key=lambda n: fitted[n][2])
-        model, threshold, _, run_id, ranked = fitted[chosen]
-        staging, current = Path(MODEL_DIR, "staging"), Path(MODEL_DIR, "current")
-        shutil.rmtree(staging, ignore_errors=True)
-        model.write().overwrite().save(str(staging / "pipeline"))
-        with mlflow.start_run(run_id=run_id):
-            mlflow.log_artifacts(str(staging / "pipeline"), "spark_model")
-            mlflow.set_tag("retenu", "oui")
-        client = mlflow.MlflowClient()
-        try:
-            client.create_registered_model("supportai-risque-sla")
-        except mlflow.exceptions.MlflowException:
-            pass  # déjà créé par un entraînement précédent
-        version = client.create_model_version(
-            "supportai-risque-sla", f"runs:/{run_id}/spark_model", run_id)
-        client.set_registered_model_alias("supportai-risque-sla", "champion", version.version)
-        (staging / "meta.json").write_text(json.dumps({
-            "name": chosen, "version": str(version.version), "threshold": threshold,
-            "run_id": run_id, "trained_at": datetime.now(timezone.utc).isoformat()},
-            ensure_ascii=False), encoding="utf-8")
-        shutil.rmtree(current, ignore_errors=True)
-        staging.rename(current)
-        print(f"Modèle retenu : {chosen} (version {version.version}, seuil {threshold})")
-
+        chosen = choose({n: results[n]["pr_auc"] for n in models})
+        best = results[chosen]
+        facts = spark.read.format("delta").load(table("gold", "fact_tickets")).persist()
+        rows = landmark.snapshots(best["oof"], facts).persist()
+        updated = landmark.fit(rows)
+        parameters = landmark.parameters(updated, rows, d)
+        report.backtest("validation", replay_frame(best["oof"], facts), parameters)
+        report.backtest("test", replay_frame(best["test"], facts), parameters)
+        names = feature_names(best["model"], dev, best["numeric"])
+        last = best["model"].stages[-1]
+        weights = (last.coefficients if chosen in EXPLAINABLE else last.featureImportances).toArray()
         now = datetime.now(timezone.utc)
+        meta = {"name": chosen, "threshold": best["options"][strategy], "strategy": strategy,
+                "thresholds": best["options"], "trained_at": now.isoformat(),
+                "train_from": iso(span[0]), "test_from": iso(end), "test_to": iso(span[1]),
+                "folds": [[iso(at[a]), iso(at[b])] for a, b in c["validation_folds"]],
+                "sizes": sizes, "landmark": parameters}
+        version = deploy(best["model"], meta, best["run_id"])
+        print(f"Modèle retenu : {chosen} (version {version}, seuil {meta['threshold']})\n"
+              f"Risque actualisé : {parameters}")
+        for key in ("ml_evaluation",):
+            report.rows[key] = [(*r[:2], version if r[1] == chosen else "", *r[3:-1], r[1] == chosen)
+                                for r in report.rows[key]]
+
         save(spark.createDataFrame(
             [(*r, r[0] == chosen, now) for r in metrics_rows],
             "modele string, seuil double, accuracy double, precision double, recall double, "
@@ -208,12 +333,23 @@ def main() -> None:
             "retenu boolean, calcule_le timestamp"), "ml_metrics")
         save(spark.createDataFrame(confusion_rows, "modele string, vrais_negatifs long, "
              "faux_positifs long, faux_negatifs long, vrais_positifs long"), "ml_confusion")
+        ranked = sorted(zip(names, map(float, weights)), key=lambda x: -abs(x[1]))
         save(spark.createDataFrame([(n, w, chosen) for n, w in ranked],
                                    "variable string, poids double, modele string"), "ml_importance")
+        rate = lambda df, col: float(df.agg(F.avg(col)).first()[0])
         save(spark.createDataFrame(
-            [(k, sizes[k], float(breach[k])) for k in sizes],
+            [("train", sizes["train"], rate(dev, "sla_breached")),
+             ("validation", sizes["validation"], rate(best["oof"], "label")),
+             ("test", sizes["test"], rate(test, "sla_breached"))],
             "jeu string, lignes long, taux_depassement double"), "ml_datasets")
-        publish(spark, ["ml_metrics", "ml_confusion", "ml_importance", "ml_datasets"])
+        save(spark.createDataFrame([(json.dumps(
+            {**meta, "version": version, "run_id": best["run_id"]}, ensure_ascii=False),)],
+            "parametres string"), "ml_parametres")
+        publish(spark, ["ml_metrics", "ml_confusion", "ml_importance", "ml_datasets", "ml_parametres"])
+        report.publish(spark)
+        if chosen in EXPLAINABLE:
+            publish_document(spark, best["model"], {"version": version}, dev,
+                             test.orderBy(F.col("_t").desc()).limit(5000))
 
 
 if __name__ == "__main__":

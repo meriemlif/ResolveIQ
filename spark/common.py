@@ -41,6 +41,11 @@ def session(app: str):
         .config("spark.local.dir", f"{DATA}/tmp")
         .config("spark.ui.enabled", "false")
         .config("spark.ui.showConsoleProgress", "false")
+        # L'historique des requêtes reste en mémoire même sans interface : on le borne.
+        .config("spark.sql.ui.retainedExecutions", "5")
+        .config("spark.ui.retainedJobs", "20")
+        .config("spark.ui.retainedStages", "20")
+        .config("spark.ui.retainedTasks", "200")
         # Journal Delta lu en 4 partitions au lieu de 50 : adapté à une seule machine.
         .config("spark.databricks.delta.snapshotPartitions", "4")
         .getOrCreate()

@@ -5,20 +5,31 @@
   d'écrire deux fois un micro-lot rejoué, et le MERGE Silver est idempotent ;
 - les faits, variables, KPI globaux et scores suivent chaque micro-lot ; le cube, les dimensions
   et les agrégats détaillés sont recalculés toutes les GOLD_FULL_EVERY secondes. Le code est
-  celui du batch dans les deux cas.
+  celui du batch dans les deux cas ;
+- Spark et Delta gardent environ 25 Mo de plans par passage, même caches vidés. Le processus est
+  donc renouvelé entre deux micro-lots quand la mémoire Java encore occupée après nettoyage
+  dépasse STREAM_HEAP_LIMIT ; le checkpoint reprend ensuite exactement au même point.
 """
 import argparse
+import gc
 import os
+import signal
+import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 
+import psycopg2
 from pyspark.sql import functions as F
 
-from spark.common import CHECKPOINTS, exists, insert, job_run, lake_lock, session, table
+from spark.common import CHECKPOINTS, connect, exists, insert, job_run, lake_lock, session, table
 from spark.gold import build, build_live
 from spark.silver import SCHEMAS, forget, to_silver
 
 GOLD_FULL_EVERY = int(os.environ.get("GOLD_FULL_EVERY", "600"))
+HEAP_LIMIT = float(os.environ.get("STREAM_HEAP_LIMIT", "0.55"))
+HEAP_CHECK_EVERY = 60
+RENEW = 75   # code de sortie : arrêt volontaire, à relancer aussitôt
 COLUMNS = ["batch_id", "finished_at", "events", "rejected", "duplicates", "duration_ms",
            "lag_seconds", "backlog"]
 
@@ -102,11 +113,50 @@ def score_if_possible(spark) -> None:
         score(spark)
 
 
+def heartbeat(started: datetime) -> None:
+    """Distingue un flux actif sans événement d'un flux arrêté."""
+    try:
+        with connect() as cnx, cnx.cursor() as cur:
+            cur.execute("""INSERT INTO monitoring.heartbeats VALUES ('streaming', now(), %s)
+                           ON CONFLICT (component) DO UPDATE
+                           SET beat_at = excluded.beat_at, started_at = excluded.started_at""", (started,))
+    except psycopg2.Error as error:   # le témoin ne doit jamais arrêter le flux
+        print(f"témoin de vie non écrit : {error}", flush=True)
+
+
+def heap_share(spark) -> float:
+    """Part de la mémoire Java maximale encore occupée après un ramasse-miettes complet."""
+    gc.collect()   # libère d'abord les références Python vers des objets Java
+    spark._jvm.System.gc()
+    runtime = spark._jvm.java.lang.Runtime.getRuntime()
+    return (runtime.totalMemory() - runtime.freeMemory()) / runtime.maxMemory()
+
+
+def supervise() -> int:
+    """Relance le traitement après un renouvellement ; toute autre sortie est transmise telle quelle."""
+    child = None
+
+    def stop(signum, _frame):
+        if child:
+            child.terminate()
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, stop)
+    while True:
+        child = subprocess.Popen([sys.executable, "-m", "spark.jobs.stream", "--worker"])
+        code = child.wait()
+        if code != RENEW:
+            return code if code >= 0 else 128 - code
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true",
                         help="traite ce qui est disponible puis s'arrête (utilisé par Airflow)")
+    parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if not (args.once or args.worker):
+        raise SystemExit(supervise())
     spark = session("stream")
     messages = (
         spark.readStream.format("kafka")
@@ -124,7 +174,24 @@ def main() -> None:
               .option("checkpointLocation", f"{CHECKPOINTS}/cdc"))
     writer = writer.trigger(availableNow=True) if args.once else writer.trigger(
         processingTime="10 seconds")
-    writer.start().awaitTermination()
+    query, started = writer.start(), datetime.now(timezone.utc)
+    if args.once:
+        query.awaitTermination()
+        return
+    beat = checked = 0.0
+    while not query.awaitTermination(3):
+        now = time.monotonic()
+        if now - beat >= 30:
+            heartbeat(started)
+            beat = now
+        # Mesure et arrêt uniquement entre deux micro-lots.
+        if now - checked >= HEAP_CHECK_EVERY and not query.status["isTriggerActive"]:
+            checked, share = now, heap_share(spark)
+            if share >= HEAP_LIMIT and not query.status["isTriggerActive"]:
+                print(f"renouvellement du processus : {share:.0%} de la mémoire Java occupée", flush=True)
+                query.stop()
+                spark.stop()
+                raise SystemExit(RENEW)
 
 
 if __name__ == "__main__":

@@ -121,14 +121,16 @@ def features(spark: SparkSession) -> None:
             FROM fact_tickets),
         hours AS (SELECT explode(sequence(lo, hi, INTERVAL 1 HOUR)) AS h FROM bounds),
         came AS (SELECT date_trunc('HOUR', created_at) AS h, count(*) AS n FROM fact_tickets GROUP BY 1),
-        done AS (SELECT date_trunc('HOUR', first_resolved_at) AS h, count(*) AS n
+        done AS (SELECT date_trunc('HOUR', first_resolved_at) AS h, count(*) AS n,
+                        sum(least(resolution_hours / sla_hours, 5)) AS ratio
                  FROM fact_tickets WHERE first_resolved_at IS NOT NULL GROUP BY 1),
         -- Un verdict SLA est connu à la résolution, ou à l'échéance si elle passe avant.
         known AS (SELECT date_trunc('HOUR', least(coalesce(first_resolved_at, sla_due_at), sla_due_at)) AS h,
                          count(*) AS n, sum(sla_breached) AS b
                   FROM fact_tickets WHERE sla_breached IS NOT NULL GROUP BY 1),
         j AS (SELECT hours.h, unix_timestamp(hours.h) AS t, coalesce(came.n, 0) AS came,
-                     coalesce(done.n, 0) AS done, coalesce(known.n, 0) AS kn, coalesce(known.b, 0) AS kb
+                     coalesce(done.n, 0) AS done, coalesce(done.ratio, 0) AS ratio,
+                     coalesce(known.n, 0) AS kn, coalesce(known.b, 0) AS kb
               FROM hours LEFT JOIN came ON came.h = hours.h LEFT JOIN done ON done.h = hours.h
                          LEFT JOIN known ON known.h = hours.h)
         SELECT h,
@@ -140,7 +142,11 @@ def features(spark: SparkSession) -> None:
                    AS resolved_24h,
                sum(kb) OVER (ORDER BY t RANGE BETWEEN 172800 PRECEDING AND 1 PRECEDING)
                    / nullif(sum(kn) OVER (ORDER BY t RANGE BETWEEN 172800 PRECEDING AND 1 PRECEDING), 0)
-                   AS recent_breach_rate
+                   AS recent_breach_rate,
+               -- Part moyenne du délai SLA consommée par les tickets résolus depuis 24 h.
+               sum(ratio) OVER (ORDER BY t RANGE BETWEEN 86400 PRECEDING AND 1 PRECEDING)
+                   / nullif(sum(done) OVER (ORDER BY t RANGE BETWEEN 86400 PRECEDING AND 1 PRECEDING), 0)
+                   AS recent_sla_usage
         FROM j
     """).createOrReplaceTempView("load_by_hour")
     save(spark.sql("""
@@ -153,6 +159,8 @@ def features(spark: SparkSession) -> None:
                cast(l.arrivals_24h AS double) AS arrivals_24h,
                cast(l.arrivals_24h - l.resolved_24h AS double) AS net_load_24h,
                coalesce(cast(l.recent_breach_rate AS double), 0.0) AS recent_breach_rate,
+               coalesce(cast(l.recent_sla_usage AS double), 1.0) AS recent_sla_usage,
+               cast(hour(f.created_at) < 7 OR hour(f.created_at) >= 21 AS int) AS off_hours,
                f.is_open, f.sla_breached,
                -- Apprentissage : échéance passée uniquement, sinon les tickets récents résolus
                -- vite seraient surreprésentés (censure à droite).
@@ -186,6 +194,21 @@ def live_indicators(spark: SparkSession) -> None:
                max(updated_at) AS derniere_mise_a_jour, current_timestamp() AS calcule_le
         FROM fact_tickets GROUP BY ingestion_path
     """), "reconciliation")
+    # Flux quotidiens : chaque mesure est rattachée au jour où le fait se produit. Le respect du SLA
+    # se lit au jour d'ÉCHÉANCE : toutes les échéances passées ont un verdict, donc aucun biais récent.
+    tz = conf()["product"]["timezone"]
+    save(spark.sql(f"""
+        SELECT date, category, priority, sum(c) AS crees, sum(r) AS resolus, sum(e) AS echeances,
+               sum(d) AS depassements, current_timestamp() AS calcule_le
+        FROM (
+            SELECT to_date(from_utc_timestamp(created_at, '{tz}')) AS date, category, initial_priority AS priority,
+                   1 AS c, 0 AS r, 0 AS e, 0 AS d FROM fact_tickets
+            UNION ALL SELECT to_date(from_utc_timestamp(first_resolved_at, '{tz}')), category, initial_priority, 0, 1, 0, 0
+                FROM fact_tickets WHERE first_resolved_at IS NOT NULL
+            UNION ALL SELECT to_date(from_utc_timestamp(sla_due_at, '{tz}')), category, initial_priority, 0, 0, 1, sla_breached
+                FROM fact_tickets WHERE sla_due_at <= current_timestamp())
+        GROUP BY date, category, priority
+    """), "kpi_flux_jour")
 
 
 def aggregates(spark: SparkSession) -> None:
@@ -241,7 +264,7 @@ def quality_summary(spark: SparkSession) -> None:
 
 
 SERVED = ["kpi_global", "kpi_daily", "kpi_agent", "cube_tickets", "rollup_temps", "reconciliation",
-          "data_quality"]
+          "kpi_flux_jour", "data_quality"]
 
 
 def publish(spark: SparkSession, names: list[str]) -> None:
@@ -283,7 +306,7 @@ def build_live(spark: SparkSession) -> int:
     ticket_facts(spark)
     features(spark)
     live_indicators(spark)
-    publish(spark, ["kpi_global", "reconciliation"])
+    publish(spark, ["kpi_global", "reconciliation", "kpi_flux_jour"])
     return spark.table("fact_tickets").count()
 
 

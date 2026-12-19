@@ -32,6 +32,14 @@ tables:
   gold.ml_confusion: {grain: "un modèle évalué", source: "ml/train.py", classification: interne, retention_days: 1095, description: "Matrices de confusion"}
   gold.ml_importance: {grain: "une variable", source: "ml/train.py", classification: interne, retention_days: 1095, description: "Poids des variables du modèle retenu"}
   gold.ml_datasets: {grain: "un jeu de données", source: "ml/train.py", classification: interne, retention_days: 1095, description: "Taille et taux de dépassement par jeu"}
+  gold.kpi_flux_jour: {grain: "jour × catégorie × priorité", source: "gold.fact_tickets", classification: interne, retention_days: 1095, description: "Créations, premières résolutions, échéances et dépassements au jour où ils se produisent"}
+  gold.tickets_ouverts: {grain: "un ticket ouvert", source: "gold.fact_tickets + gold.fact_predictions", classification: interne, retention_days: 1095, description: "File complète lue par ResolveIQ, avec ou sans score"}
+  gold.ml_evaluation: {grain: "un jeu × un modèle", source: "ml/train.py + ml/holdout.py", classification: interne, retention_days: 1095, description: "Mesures détaillées sur validation, test et jeu réservé"}
+  gold.ml_courbes: {grain: "un jeu × un modèle × un seuil", source: "ml/train.py + ml/holdout.py", classification: interne, retention_days: 1095, description: "Matrice de confusion à chaque centième de seuil"}
+  gold.ml_calibration: {grain: "un jeu × un modèle × une tranche de score", source: "ml/train.py + ml/holdout.py", classification: interne, retention_days: 1095, description: "Probabilité annoncée et fréquence observée"}
+  gold.ml_segments: {grain: "un jeu × un modèle × un segment", source: "ml/train.py + ml/holdout.py", classification: interne, retention_days: 1095, description: "Mesures par catégorie, priorité et mois"}
+  gold.ml_priorisation: {grain: "un jeu × une stratégie × une capacité", source: "decision/backtest.py", classification: interne, retention_days: 1095, description: "Dépassements évités par stratégie, en simulation"}
+  gold.ml_parametres: {grain: "une ligne", source: "ml/train.py", classification: interne, retention_days: 1095, description: "Paramètres du modèle actif, du risque actualisé et des seuils"}
 
 columns:
   client_key: "Pseudonyme du client (SHA-256 avec clé secrète). Donnée personnelle au sens du RGPD."
@@ -47,6 +55,9 @@ columns:
   arrivals_24h: "Tickets créés pendant les 24 heures précédant l'heure de création."
   net_load_24h: "Créations moins résolutions sur ces 24 heures."
   recent_breach_rate: "Part de dépassements parmi les verdicts connus des 48 heures précédentes."
+  recent_sla_usage: "Part moyenne du délai SLA consommée par les tickets résolus dans les 24 heures précédentes."
+  off_hours: "1 si le ticket est créé entre 21 h et 7 h (UTC)."
+  echeances: "Tickets dont l'échéance SLA tombe ce jour-là et est déjà passée."
   risk_score: "Probabilité de dépassement estimée par le modèle (0 à 1)."
   ingestion_path: "Chemin ayant vu le ticket : batch, streaming ou batch+streaming."
   _source: "Chemin d'ingestion de la ligne."

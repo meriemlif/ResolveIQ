@@ -25,3 +25,34 @@ ml:
   # Découpage temporel (jamais aléatoire) : entraînement, puis validation, puis test.
   train_fraction: 0.70
   validation_fraction: 0.15
+  # Validations successives (origine glissante) à l'intérieur des 85 % de développement : la
+  # première couvre le pic de novembre-décembre, les deux autres des périodes calmes.
+  validation_folds: [[0.20, 0.33], [0.45, 0.60], [0.70, 0.85]]
+  # Hyperparamètres choisis par `python -m ml.train --explorer`, sur la validation uniquement.
+  logistic: {regParam: 0.001, elasticNetParam: 0.0, maxIter: 80}
+  forest: {numTrees: 60, maxDepth: 9, minInstancesPerNode: 20, subsamplingRate: 0.7}
+  boosting: {maxIter: 40, maxDepth: 4, stepSize: 0.1, minInstancesPerNode: 50}
+  # À performance voisine (écart de PR-AUC inférieur à cette marge), le modèle explicable l'emporte.
+  explainability_margin: 0.005
+
+decision:
+  # Seuil du risque INITIAL appliqué aux tickets entrants : f1 | rappel | precision | capacite | cout
+  threshold_strategy: precision
+  recall_target: 0.90
+  precision_target: 0.70
+  # HYPOTHÈSES à remplacer par celles de l'entreprise.
+  daily_capacity: 24          # interventions anticipées possibles par jour
+  cost_false_negative: 3.0    # dépassement non signalé, en unités de coût
+  cost_false_positive: 1.0    # intervention inutile
+  # File d'intervention : niveaux déterminés par règles, seuils de risque actualisé appris.
+  immediate_window_hours: 4   # « intervention immédiate » : échéance dans ce délai
+  action_lead_hours: 1        # temps minimal pour qu'une intervention évite un dépassement
+  # 1 partout : le classement maximise les dépassements évités. Des poids différents donnent
+  # la préférence à une priorité métier (3, 2, 1 est évalué en comparaison).
+  priority_weights: {"Élevée": 1, "Normale": 1, "Basse": 1}
+
+product:
+  name: ResolveIQ
+  tagline: Plateforme décisionnelle de pilotage du support client
+  timezone: Africa/Casablanca
+  stale_after_minutes: 30
