@@ -1,0 +1,48 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/geist/wght.css';
+
+/* Design system ResolveIQ. Le teal signale l'action et la sélection ; l'orange, une attention à porter ;
+   le rouge, uniquement un délai déjà dépassé ou une panne. */
+@theme {
+  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+  --color-canvas: #f4f6f3;
+  --color-surface: #ffffff;
+  --color-sunken: #ecefea;
+  --color-line: #dfe4de;
+  --color-line-strong: #c5cdc6;
+  --color-ink: #16201f;
+  --color-ink-2: #47534f;
+  --color-ink-3: #66716d;
+  --color-night: #16201f;
+  --color-night-2: #22302e;
+  --color-brand: #0b766b;
+  --color-brand-deep: #085a52;
+  --color-brand-wash: #e1f0ec;
+  --color-mint: #3ec9b6;
+  --color-critical: #b3261e;
+  --color-critical-wash: #fbe9e7;
+  --color-warn: #a84a08;
+  --color-warn-strong: #c2570c;
+  --color-warn-wash: #fdeedd;
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 0.875rem;
+  --text-base--line-height: 1.375rem;
+  --radius-panel: 10px;
+}
+
+@layer base {
+  body {
+    @apply bg-canvas text-ink text-base antialiased;
+    font-feature-settings: 'tnum' 1;
+  }
+  button { @apply cursor-pointer disabled:cursor-default; }
+  :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; border-radius: 4px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
