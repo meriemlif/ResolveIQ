@@ -7,9 +7,10 @@
   et les agrégats détaillés sont recalculés toutes les GOLD_FULL_EVERY secondes. Le code est
   celui du batch dans les deux cas ;
 - Spark et Delta gardent environ 25 Mo de plans par passage, même caches vidés. Le processus est
-  donc renouvelé entre deux micro-lots quand la mémoire Java encore occupée après nettoyage
-  dépasse STREAM_HEAP_LIMIT, ou quand le conteneur approche de sa limite ; le checkpoint reprend
-  ensuite exactement au même point.
+  donc renouvelé quand la mémoire Java encore occupée après nettoyage dépasse STREAM_HEAP_LIMIT,
+  ou quand le conteneur approche de sa limite. Le contrôle a lieu au repos et au début de chaque
+  micro-lot, avant toute écriture : sous activité soutenue, les lots se suivent sans pause. Le
+  checkpoint rejoue ensuite ce lot en entier.
 """
 import argparse
 import gc
@@ -23,6 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import psycopg2
+from pyspark.errors import StreamingQueryException
 from pyspark.sql import functions as F
 
 from spark.common import CHECKPOINTS, connect, exists, insert, job_run, lake_lock, session, table
@@ -38,13 +40,34 @@ COLUMNS = ["batch_id", "finished_at", "events", "rejected", "duplicates", "durat
            "lag_seconds", "backlog"]
 
 
-class Processor:
+class RenewalNeeded(Exception):
+    """Arrête la requête avant que le micro-lot courant n'ait écrit quoi que ce soit."""
+
+
+class MemoryGuard:
+    """Mesure la mémoire au plus une fois par HEAP_CHECK_EVERY et retient si un renouvellement s'impose."""
+
     def __init__(self, spark):
+        self.spark, self.checked, self.last, self.exceeded = spark, time.monotonic(), {}, False
+
+    def check(self) -> bool:
+        if not self.exceeded and time.monotonic() - self.checked >= HEAP_CHECK_EVERY:
+            heap, total = heap_share(self.spark), container_share()
+            self.checked, self.last = time.monotonic(), {"tas": round(heap, 3), "conteneur": round(total, 3)}
+            self.exceeded = heap >= HEAP_LIMIT or total >= CONTAINER_LIMIT
+        return self.exceeded
+
+
+class Processor:
+    def __init__(self, spark, guard: MemoryGuard | None = None):
+        self.guard = guard
         # Premier calcul complet différé : le batch vient de le faire au démarrage.
         self.spark, self.last_full = spark, time.monotonic()
         self.dirty = self.stale = False
 
     def __call__(self, batch, batch_id: int) -> None:
+        if self.guard and self.guard.check():
+            raise RenewalNeeded(f"micro-lot {batch_id} reporté au prochain processus")
         started = time.monotonic()
         batch = batch.persist()
         try:
@@ -200,7 +223,8 @@ def main() -> None:
                 .cast("bigint").alias("event_ts"),
                 F.lit("streaming").alias("_source"), F.current_timestamp().alias("_ingested_at"))
         .filter("value IS NOT NULL"))
-    writer = (messages.writeStream.foreachBatch(Processor(spark))
+    guard = None if args.once else MemoryGuard(spark)
+    writer = (messages.writeStream.foreachBatch(Processor(spark, guard))
               .option("checkpointLocation", f"{CHECKPOINTS}/cdc"))
     writer = writer.trigger(availableNow=True) if args.once else writer.trigger(
         processingTime="10 seconds")
@@ -208,28 +232,25 @@ def main() -> None:
     if args.once:
         query.awaitTermination()
         return
-    beat = checked = 0.0
-    memory = {}
-    while not query.awaitTermination(3):
-        now = time.monotonic()
-        if now - beat >= 30:
-            heartbeat(started, query, memory)
-            beat = now
-        # Mesure et arrêt uniquement entre deux micro-lots.
-        if now - checked >= HEAP_CHECK_EVERY and not query.status["isTriggerActive"]:
-            checked, heap, total = now, heap_share(spark), container_share()
-            memory = {"tas": round(heap, 3), "conteneur": round(total, 3)}
-            if ((heap >= HEAP_LIMIT or total >= CONTAINER_LIMIT)
-                    and not query.status["isTriggerActive"]):
-                print(f"renouvellement du processus : tas Java occupé à {heap:.0%}, "
-                      f"conteneur à {total:.0%}", flush=True)
-                insert("monitoring.job_runs", ["job", "started_at", "finished_at", "status", "rows_processed",
-                                               "message"],
-                       [("stream_renouvellement", started, datetime.now(timezone.utc), "success", None,
-                         f"tas {heap:.0%}, conteneur {total:.0%}")])
+    beat = 0.0
+    try:
+        while not query.awaitTermination(3):
+            if time.monotonic() - beat >= 30:
+                heartbeat(started, query, guard.last)
+                beat = time.monotonic()
+            if not query.status["isTriggerActive"] and guard.check():
                 query.stop()
-                spark.stop()
-                raise SystemExit(RENEW)
+                break
+    except StreamingQueryException:
+        if not guard.exceeded:
+            raise
+    if guard.exceeded:
+        reason = f"tas {guard.last['tas']:.0%}, conteneur {guard.last['conteneur']:.0%}"
+        print(f"renouvellement du processus : {reason}", flush=True)
+        insert("monitoring.job_runs", ["job", "started_at", "finished_at", "status", "rows_processed", "message"],
+               [("stream_renouvellement", started, datetime.now(timezone.utc), "success", None, reason)])
+        spark.stop()
+        raise SystemExit(RENEW)
 
 
 if __name__ == "__main__":
