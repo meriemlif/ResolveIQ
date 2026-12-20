@@ -23,7 +23,6 @@ from decision.backtest import compare
 from ml import landmark
 from ml.evaluation import (areas, at_k, calibration, calibration_error, curve, rates, scored,
                            segments, thresholds)
-from ml.explain import publish_document
 from ml.features import BASE, ENRICHED, INITIAL, feature_names, pipeline
 from spark.common import DATA, conf, job_run, session, table
 from spark.gold import publish, save
@@ -32,6 +31,7 @@ MODEL_DIR = f"{DATA}/models"
 REGISTRY = "supportai-risque-sla"
 SIMPLE, RICH = "Régression logistique", "Régression logistique enrichie"
 EXPLAINABLE = (SIMPLE, RICH)
+CANDIDATE = Path(MODEL_DIR, "candidate")
 
 
 def labelled(spark):
@@ -201,13 +201,12 @@ def choose(scores: dict[str, float]) -> str:
     return explainable if scores[best] - scores[explainable] < margin else best
 
 
-def deploy(model, meta: dict, run_id: str) -> str:
-    """Archive le pipeline dans MLflow, l'enregistre comme « champion » et le rend actif."""
-    staging, current = Path(MODEL_DIR, "staging"), Path(MODEL_DIR, "current")
-    shutil.rmtree(staging, ignore_errors=True)
-    model.write().overwrite().save(str(staging / "pipeline"))
+def register(spark, model, meta: dict, run_id: str, tables: dict) -> str:
+    """Archive le pipeline dans MLflow comme « candidat ». Le modèle actif n'est pas touché."""
+    shutil.rmtree(CANDIDATE, ignore_errors=True)
+    model.write().overwrite().save(str(CANDIDATE / "pipeline"))
     with mlflow.start_run(run_id=run_id):
-        mlflow.log_artifacts(str(staging / "pipeline"), "spark_model")
+        mlflow.log_artifacts(str(CANDIDATE / "pipeline"), "spark_model")
         mlflow.log_dict(meta, "decision.json")
         mlflow.set_tag("retenu", "oui")
     client = mlflow.MlflowClient()
@@ -217,22 +216,50 @@ def deploy(model, meta: dict, run_id: str) -> str:
         pass  # déjà créé par un entraînement précédent
     version = str(client.create_model_version(
         REGISTRY, f"runs:/{run_id}/spark_model", run_id).version)
-    client.set_registered_model_alias(REGISTRY, "champion", version)
-    (staging / "meta.json").write_text(
-        json.dumps({**meta, "version": version, "run_id": run_id}, ensure_ascii=False),
-        encoding="utf-8")
-    if current.exists():   # le modèle remplacé reste disponible pour les comparaisons
-        old = json.loads((current / "meta.json").read_text(encoding="utf-8"))["version"]
-        archive = Path(MODEL_DIR, f"archive-v{old}")
-        shutil.rmtree(archive, ignore_errors=True)
-        current.rename(archive)
-    staging.rename(current)
+    client.set_registered_model_alias(REGISTRY, "candidat", version)
+    for row in tables["ml_evaluation"][1]:
+        row[2] = version if row[-1] else ""
+    for name, (schema, rows) in tables.items():
+        spark.createDataFrame([tuple(r) for r in rows], schema).write.parquet(str(CANDIDATE / "tables" / name))
+    (CANDIDATE / "meta.json").write_text(
+        json.dumps({**meta, "version": version, "run_id": run_id}, ensure_ascii=False), encoding="utf-8")
     return version
+
+
+def compare_with_active(spark, candidate: dict, version: str, test, run_id: str) -> None:
+    """Candidat et modèle actif mesurés sur les mêmes tickets récents. Information, pas décision."""
+    from pyspark.ml import PipelineModel
+
+    active = json.loads((Path(MODEL_DIR, "current") / "meta.json").read_text(encoding="utf-8"))
+    rows = []
+    for role, number, pred, threshold in (
+            ("candidat", version, candidate["test"], candidate["threshold"]),
+            ("actif", active["version"],
+             scored(PipelineModel.load(str(Path(MODEL_DIR, "current", "pipeline"))), test), active["threshold"])):
+        pred = pred.persist()
+        m = {**rates(curve(pred)[round(threshold * 100)]), **areas(pred),
+             "ece": calibration_error(calibration(pred))}
+        rows.append([role, number, threshold, pred.count(), *[float(m[k]) for k in (*METRICS, "ece")]])
+    gain, loss = rows[0][4 + METRICS.index("pr_auc")] - rows[1][4 + METRICS.index("pr_auc")], \
+        rows[0][4 + METRICS.index("brier")] - rows[1][4 + METRICS.index("brier")]
+    margin = conf()["ml"]["explainability_margin"]
+    advice = ("promotion à étudier" if gain > margin and loss <= 0 else
+              "conserver le modèle actif" if gain < -margin else "équivalents")
+    now = datetime.now(timezone.utc)
+    save(spark.createDataFrame([(*r, advice, run_id, now) for r in rows],
+         "role string, version string, seuil double, lignes long, "
+         + ", ".join(f"{m} double" for m in (*METRICS, "ece"))
+         + ", avis string, run_id string, calcule_le timestamp"), "ml_candidat")
+    publish(spark, ["ml_candidat"])
+    print(f"Candidat version {version} contre actif version {active['version']} : {advice} "
+          f"(PR-AUC {gain:+.4f}, Brier {loss:+.4f}). Mise en service : python -m ml.promote")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--explorer", action="store_true")
+    parser.add_argument("--deployer", action="store_true",
+                        help="met aussitôt le candidat en service (automatique au premier entraînement)")
     args = parser.parse_args()
     with job_run("ml_explore" if args.explorer else "ml_train") as job:
         spark = session("ml-train")
@@ -319,37 +346,34 @@ def main() -> None:
                 "train_from": iso(span[0]), "test_from": iso(end), "test_to": iso(span[1]),
                 "folds": [[iso(at[a]), iso(at[b])] for a, b in c["validation_folds"]],
                 "sizes": sizes, "landmark": parameters}
-        version = deploy(best["model"], meta, best["run_id"])
-        print(f"Modèle retenu : {chosen} (version {version}, seuil {meta['threshold']})\n"
-              f"Risque actualisé : {parameters}")
-        for key in ("ml_evaluation",):
-            report.rows[key] = [(*r[:2], version if r[1] == chosen else "", *r[3:-1], r[1] == chosen)
-                                for r in report.rows[key]]
-
-        save(spark.createDataFrame(
-            [(*r, r[0] == chosen, now) for r in metrics_rows],
-            "modele string, seuil double, accuracy double, precision double, recall double, "
-            "f1 double, roc_auc double, pr_auc double, pr_auc_validation double, run_id string, "
-            "retenu boolean, calcule_le timestamp"), "ml_metrics")
-        save(spark.createDataFrame(confusion_rows, "modele string, vrais_negatifs long, "
-             "faux_positifs long, faux_negatifs long, vrais_positifs long"), "ml_confusion")
         ranked = sorted(zip(names, map(float, weights)), key=lambda x: -abs(x[1]))
-        save(spark.createDataFrame([(n, w, chosen) for n, w in ranked],
-                                   "variable string, poids double, modele string"), "ml_importance")
         rate = lambda df, col: float(df.agg(F.avg(col)).first()[0])
-        save(spark.createDataFrame(
-            [("train", sizes["train"], rate(dev, "sla_breached")),
-             ("validation", sizes["validation"], rate(best["oof"], "label")),
-             ("test", sizes["test"], rate(test, "sla_breached"))],
-            "jeu string, lignes long, taux_depassement double"), "ml_datasets")
-        save(spark.createDataFrame([(json.dumps(
-            {**meta, "version": version, "run_id": best["run_id"]}, ensure_ascii=False),)],
-            "parametres string"), "ml_parametres")
-        publish(spark, ["ml_metrics", "ml_confusion", "ml_importance", "ml_datasets", "ml_parametres"])
-        report.publish(spark)
-        if chosen in EXPLAINABLE:
-            publish_document(spark, best["model"], {"version": version}, dev,
-                             test.orderBy(F.col("_t").desc()).limit(5000))
+        for name in report.TABLES:
+            report.rows[name] = [list(r) for r in report.rows[name]]
+        for row in report.rows["ml_evaluation"]:
+            row[-1] = row[1] == chosen
+        tables = {
+            "ml_metrics": ("modele string, seuil double, accuracy double, precision double, recall double, "
+                           "f1 double, roc_auc double, pr_auc double, pr_auc_validation double, run_id string, "
+                           "retenu boolean, calcule_le timestamp",
+                           [(*r, r[0] == chosen, now) for r in metrics_rows]),
+            "ml_confusion": ("modele string, vrais_negatifs long, faux_positifs long, faux_negatifs long, "
+                             "vrais_positifs long", confusion_rows),
+            "ml_importance": ("variable string, poids double, modele string",
+                              [(n, w, chosen) for n, w in ranked]),
+            "ml_datasets": ("jeu string, lignes long, taux_depassement double", [
+                ("train", sizes["train"], rate(dev, "sla_breached")),
+                ("validation", sizes["validation"], rate(best["oof"], "label")),
+                ("test", sizes["test"], rate(test, "sla_breached"))]),
+            **{name: (schema, report.rows[name]) for name, schema in report.TABLES.items()}}
+        version = register(spark, best["model"], meta, best["run_id"], tables)
+        print(f"Modèle candidat : {chosen} (version {version}, seuil {meta['threshold']})")
+        if args.deployer or not Path(MODEL_DIR, "current").exists():
+            from ml.promote import promote
+            promote(spark)
+        else:
+            compare_with_active(spark, {"test": best["test"], "threshold": meta["threshold"]}, version, test,
+                                best["run_id"])
 
 
 if __name__ == "__main__":

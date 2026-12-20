@@ -52,8 +52,9 @@ decision:
   priority_weights: {"Élevée": 1, "Normale": 1, "Basse": 1}
 
 forecast:
-  validation_days: 90
   test_days: 60
+  fold_days: 60
+  folds_before_test: [350, 210, 60]   # début de chaque validation, en jours avant le test
 
 # Seuils de surveillance : conventions à ajuster à l'usage, jamais des déclencheurs automatiques.
 drift:

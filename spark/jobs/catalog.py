@@ -6,6 +6,7 @@ import yaml
 from delta.tables import DeltaTable
 
 from spark.common import LAKE, REPORTS, job_run, session
+from spark.gold import publish, save
 
 
 def main() -> None:
@@ -40,6 +41,10 @@ def main() -> None:
                       "| Colonne | Type | Description |", "|---|---|---|"]
             lines += [f"| {c['nom']} | {c['type']} | {c['description']} |" for c in e["colonnes"]]
         (out / "CATALOGUE.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        save(spark.createDataFrame(
+            [(e["table"], json.dumps(e, ensure_ascii=False)) for e in entries], "nom string, fiche string"),
+            "catalogue")
+        publish(spark, ["catalogue"])
         report["rows"] = len(entries)
         missing = [e["table"] for e in entries if not e["documentee"]]
         print(f"{len(entries)} tables cataloguées ; non documentées : {missing or 'aucune'}")

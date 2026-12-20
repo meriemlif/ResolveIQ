@@ -48,6 +48,13 @@ tables:
   gold.prevision_evaluation: {grain: "un jeu × une méthode × un grain", source: "ml/forecast.py", classification: interne, retention_days: 1095, description: "MAE, RMSE et WAPE des méthodes de prévision"}
   gold.derive_variables: {grain: "une variable", source: "ml/drift.py", classification: interne, retention_days: 1095, description: "PSI entre apprentissage et période récente"}
   gold.derive_performance: {grain: "une semaine", source: "ml/drift.py", classification: interne, retention_days: 1095, description: "Performances du modèle actif sur les verdicts connus"}
+  gold.analyse_horaire: {grain: "un mois × catégorie × priorité × jour de semaine × heure", source: "spark/insights.py", classification: interne, retention_days: 1095, description: "Créations et dépassements par créneau, heure de Casablanca"}
+  gold.analyse_statuts: {grain: "un mois × catégorie × priorité × statut", source: "spark/insights.py", classification: interne, retention_days: 1095, description: "Répartition des statuts"}
+  gold.analyse_satisfaction: {grain: "un mois × catégorie × verdict × délai × réouverture × note", source: "spark/insights.py", classification: interne, retention_days: 1095, description: "Effectifs de notes ; note vide si le client n'a pas répondu"}
+  gold.equipes: {grain: "une fenêtre × un conseiller", source: "spark/insights.py", classification: confidentiel, retention_days: 1095, description: "Mesures par conseiller et dépassements attendus à dossiers comparables"}
+  gold.equipes_charge: {grain: "un conseiller × catégorie × priorité", source: "spark/insights.py", classification: confidentiel, retention_days: 1095, description: "Composition des dossiers sur 90 jours"}
+  gold.catalogue: {grain: "une table", source: "spark/jobs/catalog.py", classification: interne, retention_days: 1095, description: "Catalogue publié pour ResolveIQ"}
+  gold.ml_candidat: {grain: "candidat ou actif", source: "ml/train.py", classification: interne, retention_days: 1095, description: "Dernier modèle candidat comparé au modèle actif sur les mêmes tickets"}
 
 columns:
   client_key: "Pseudonyme du client (SHA-256 avec clé secrète). Donnée personnelle au sens du RGPD."

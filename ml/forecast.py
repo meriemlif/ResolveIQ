@@ -2,11 +2,13 @@
 
 Chaque nuit à 0 h UTC (« origine »), on prévoit les 168 heures suivantes avec les seules données
 antérieures à l'origine. Deux références saisonnières simples sont comparées à deux régressions
-MLlib. Le choix se fait sur la validation ; une référence est conservée si aucun modèle ne fait
-mieux. La période de test, postérieure, n'est mesurée qu'ensuite.
+MLlib. La méthode est choisie par grain (heure, jour) et par horizon, sur trois validations à origine
+glissante ; une référence est conservée si aucun modèle n'apporte un vrai gain. Le test suit. Comme il a
+été consulté pendant la mise au point, un historique réservé (autre graine) sert de contrôle final.
 
-    python -m ml.forecast
+    python -m ml.forecast [--reserve]
 """
+import argparse
 import os
 from datetime import timedelta
 
@@ -16,13 +18,15 @@ from pyspark.ml.feature import OneHotEncoder, VectorAssembler
 from pyspark.ml.regression import GBTRegressor, GeneralizedLinearRegression
 from pyspark.sql import functions as F
 
-from spark.common import conf, job_run, session, table
+from spark.common import conf, exists, job_run, session, table
 from spark.gold import publish, save
 
 WEEK = "Même heure, semaine précédente"
 MONTH = "Même heure, moyenne de 4 semaines"
 POISSON = "Régression de Poisson"
 BOOSTED = "Gradient Boosting"
+SELECTION = "Sélection par horizon"
+HORIZONS = ("J+1", "J+2 à J+3", "J+4 à J+7")
 BASELINES = {WEEK: "lag_1", MONTH: "mean_4"}
 
 
@@ -69,7 +73,7 @@ def candidates() -> dict:
         POISSON: Pipeline(stages=[encode, linear, GeneralizedLinearRegression(
             family="poisson", link="log", labelCol="actual", regParam=1e-3, maxIter=50)]),
         BOOSTED: Pipeline(stages=[trees, GBTRegressor(
-            labelCol="actual", maxIter=60, maxDepth=5, stepSize=0.1, subsamplingRate=0.7, seed=42)])}
+            labelCol="actual", maxIter=40, maxDepth=4, stepSize=0.1, subsamplingRate=0.7, seed=42)])}
 
 
 def predict(name: str, model, df):
@@ -91,75 +95,150 @@ def errors(pred) -> dict:
     return {k: float(r[k]) for k in ("mae", "rmse", "wape")}
 
 
-def choose(scores: dict[str, float]) -> str:
-    """WAPE de validation le plus bas ; à égalité, la référence simple l'emporte."""
-    return min(scores, key=lambda name: (round(scores[name], 4), name not in BASELINES))
+def horizon(column: str = "day_ahead"):
+    """Trois horizons de décision : demain, le milieu de semaine, la fin de semaine à venir."""
+    return F.when(F.col(column) == 0, HORIZONS[0]).when(F.col(column) <= 2, HORIZONS[1]).otherwise(HORIZONS[2])
+
+
+def measure(pred) -> list[tuple]:
+    """(grain, horizon, mae, rmse, wape) ; « Tous » couvre les 7 jours."""
+    out = []
+    for grain, df in (("heure", pred), ("jour", daily(pred))):
+        for h in ("Tous", *HORIZONS):
+            part = df if h == "Tous" else df.filter(horizon() == F.lit(h))
+            out.append((grain, h, *errors(part).values()))
+    return out
+
+
+def choose(scores: dict[str, float], margin: float = 0.005) -> str:
+    """WAPE moyen de validation le plus bas ; une référence simple l'emporte si elle est à moins de
+    `margin` : un modèle doit apporter un vrai gain pour être préféré."""
+    best = min(scores, key=scores.get)
+    simple = min((n for n in scores if n in BASELINES), key=scores.get)
+    return simple if scores[simple] - scores[best] < margin else best
+
+
+def select(rows: list[tuple]) -> dict[tuple[str, str], str]:
+    """Méthode retenue par grain et horizon, d'après la moyenne des validations."""
+    chosen = {}
+    for grain in ("heure", "jour"):
+        for h in HORIZONS:
+            by_method: dict[str, list[float]] = {}
+            for jeu, name, g, hz, _, _, wape in rows:
+                if jeu.startswith("validation") and (g, hz) == (grain, h):
+                    by_method.setdefault(name, []).append(wape)
+            chosen[grain, h] = choose({n: sum(v) / len(v) for n, v in by_method.items()})
+    return chosen
+
+
+def combine(preds: dict, chosen: dict, grain: str):
+    """Assemble, horizon par horizon, la prévision de la méthode retenue."""
+    parts = [(preds[chosen[grain, h]] if grain == "heure" else daily(preds[chosen[grain, h]]))
+             .filter(horizon() == F.lit(h)).withColumn("methode", F.lit(chosen[grain, h])) for h in HORIZONS]
+    return parts[0].unionByName(parts[1]).unionByName(parts[2])
+
+
+def evaluate(data, start, end, rows: list, jeu: str, log) -> dict:
+    """Apprend avant `start`, prévoit chaque nuit jusqu'à `end`. Retourne les prévisions par méthode."""
+    known = data.filter("actual IS NOT NULL")
+    train = known.filter(F.col("target") < F.lit(start)).persist()
+    part = known.filter((F.col("origin") >= F.lit(start)) & (F.col("target") < F.lit(end))).persist()
+    models, preds = candidates(), {}
+    for name in [*BASELINES, *models]:
+        preds[name] = predict(name, models[name].fit(train) if name in models else None, part).persist()
+        for grain, h, *e in measure(preds[name]):
+            rows.append((jeu, name, grain, h, *e))
+            if h == "Tous":
+                log(name, {f"{jeu}_{grain}_{k}": v for k, v in zip(("mae", "rmse", "wape"), e)})
+    train.unpersist()
+    return preds
+
+
+def prepare(spark, root: str = ""):
+    path = f"{root}/lakehouse/gold/fact_tickets" if root else table("gold", "fact_tickets")
+    hours = hourly(spark, spark.read.format("delta").load(path)).persist()
+    data = frame(spark, hours).persist()
+    return hours, data, data.agg(F.max("origin")).first()[0]
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reserve", action="store_true",
+                        help="mesure aussi la sélection sur l'historique réservé (une seule fois)")
+    args = parser.parse_args()
     with job_run("ml_forecast") as job:
         spark, c = session("ml-forecast"), conf()["forecast"]
-        hours = hourly(spark, spark.read.format("delta").load(table("gold", "fact_tickets"))).persist()
-        data = frame(spark, hours).persist()
-        origin = data.agg(F.max("origin")).first()[0]          # aujourd'hui : rien n'est observé après
-        test_from = origin - timedelta(days=c["test_days"])
-        valid_from = test_from - timedelta(days=c["validation_days"])
-        known = data.filter("actual IS NOT NULL")
-        # Les cibles d'un jeu précèdent toutes la première origine du suivant.
-        before = lambda end: known.filter(F.col("target") < F.lit(end))
-        complete = lambda lo, hi: known.filter((F.col("origin") >= F.lit(lo)) & (F.col("target") < F.lit(hi)))
-        train, valid = before(valid_from).persist(), complete(valid_from, test_from).persist()
-        test = complete(test_from, origin).persist()
+        hours, data, origin = prepare(spark)
         job["rows"] = hours.count()
-
+        test_from = origin - timedelta(days=c["test_days"])
         mlflow.set_tracking_uri(os.environ["MLFLOW_TRACKING_URI"])
         mlflow.set_experiment("supportai-prevision-charge")
-        rows, scores, models = [], {}, candidates()
-        for name in [*BASELINES, *models]:
-            with mlflow.start_run(run_name=name):
-                mlflow.log_params({"horizon_jours": 7, "validation_depuis": str(valid_from),
-                                   "test_depuis": str(test_from), "lignes_train": train.count()})
-                on_valid = predict(name, models[name].fit(train) if name in models else None, valid)
-                # Pour le test, le modèle est réajusté avec la validation, comme en exploitation.
-                on_test = predict(name, models[name].fit(before(test_from)) if name in models else None, test)
-                for jeu, pred in (("validation", on_valid), ("test", on_test)):
-                    for grain, df in (("heure", pred), ("jour", daily(pred))):
-                        e = errors(df)
-                        rows.append((jeu, name, grain, e["mae"], e["rmse"], e["wape"]))
-                        mlflow.log_metrics({f"{jeu}_{grain}_{k}": v for k, v in e.items()})
-                        print(f"{jeu:10s} {grain:5s} {name:34s} " + " ".join(f"{k}={v:.3f}" for k, v in e.items()),
-                              flush=True)
-                scores[name] = next(r[5] for r in rows if r[:3] == ("validation", name, "heure"))
-        chosen = choose(scores)
-        print("Méthode retenue :", chosen)
+        runs = {}
 
-        fit = lambda end: models[chosen].fit(before(end)) if chosen in models else None
-        # Intervalle : écarts relatifs quotidiens observés sur la validation, vérifiés sur le test.
-        ratio = daily(predict(chosen, fit(valid_from), valid)).withColumn(
-            "r", F.col("actual") / F.greatest("predicted", F.lit(1.0)))
-        low, high = ratio.approxQuantile("r", [0.1, 0.9], 0.001)
-        past = daily(predict(chosen, fit(test_from), test)).persist()
-        coverage = float(past.agg(F.avg(((F.col("actual") >= low * F.col("predicted"))
-                                         & (F.col("actual") <= high * F.col("predicted"))).cast("int"))).first()[0])
+        def log(name: str, metrics: dict) -> None:
+            with mlflow.start_run(run_id=runs.get(name), run_name=None if name in runs else name) as run:
+                runs[name] = run.info.run_id
+                mlflow.log_metrics({k.replace("é", "e"): v for k, v in metrics.items()})
+
+        rows, ratios = [], []
+        # Origine glissante : chaque validation suit son apprentissage et précède le test. La première
+        # couvre le pic de novembre-décembre 2025, les autres des périodes plus calmes.
+        folds = [(test_from - timedelta(days=before), test_from - timedelta(days=before - c["fold_days"]))
+                 for before in c["folds_before_test"]]
+        kept = [evaluate(data, lo, hi, rows, f"validation {i}", log) for i, (lo, hi) in enumerate(folds, 1)]
+        chosen = select(rows)
+        for preds in kept:     # intervalle : écarts relatifs quotidiens observés en validation
+            ratios.append(combine(preds, chosen, "jour").select(
+                (F.col("actual") / F.greatest("predicted", F.lit(1.0))).alias("r")))
+        low, high = ratios[0].union(ratios[1]).union(ratios[2]).approxQuantile("r", [0.1, 0.9], 0.001)
+        inside = lambda df: float(df.agg(F.avg(((F.col("actual") >= low * F.col("predicted")) & (
+            F.col("actual") <= high * F.col("predicted"))).cast("int"))).first()[0])
+
+        def verify(preds: dict, jeu: str) -> tuple[float, object]:
+            combined = {"heure": combine(preds, chosen, "heure"), "jour": combine(preds, chosen, "jour").persist()}
+            for grain, df in combined.items():
+                for h in ("Tous", *HORIZONS):
+                    part = df if h == "Tous" else df.filter(horizon() == F.lit(h))
+                    rows.append((jeu, SELECTION, grain, h, *errors(part).values()))
+            return inside(combined["jour"]), combined["jour"]
+
+        coverage, past = verify(evaluate(data, test_from, origin, rows, "test", log), "test")
+        reserved = None
+        old = table("gold", "prevision_evaluation")
+        if args.reserve:
+            _, other, last = prepare(spark, "/data/holdout")
+            reserved, _ = verify(evaluate(other, last - timedelta(days=c["test_days"]), last, rows, "réserve", log),
+                                 "réserve")
+        elif exists(spark, old) and "horizon" in spark.read.format("delta").load(old).columns:
+            rows += [tuple(r)[:7] for r in spark.read.format("delta").load(old).filter("jeu = 'réserve'").collect()]
+        for r in rows:
+            if r[3] == "Tous" or r[0] == "test":
+                print(f"{r[0]:13s} {r[2]:5s} {r[3]:10s} {r[1]:34s} mae={r[4]:.2f} rmse={r[5]:.2f} wape={r[6]:.3f}")
+        print("Retenu :", {f"{g}, {h}": n for (g, h), n in chosen.items()})
+
         by_day = hours.groupBy(F.to_date("h").alias("day")).agg(F.sum("n").alias("n")).orderBy(F.desc("day"))
         busy = by_day.limit(90).approxQuantile("n", [0.9], 0.0)[0]
-        print(f"Intervalle quotidien ×{low:.2f} à ×{high:.2f}, couverture sur le test {coverage:.1%} ; "
+        print(f"Intervalle ×{low:.2f} à ×{high:.2f} ; couverture test {coverage:.1%}, réserve {reserved} ; "
               f"forte charge à partir de {busy:.0f} tickets/jour")
 
-        future = predict(chosen, fit(origin), data.filter(F.col("origin") == F.lit(origin)))
-        save(future.select(F.col("target").alias("heure"), F.col("predicted").alias("prevu")), "prevision_heure")
-        save(daily(future).select(
+        models, history = candidates(), data.filter("actual IS NOT NULL")
+        ahead = data.filter(F.col("origin") == F.lit(origin))
+        future = {n: predict(n, models[n].fit(history) if n in models else None, ahead)
+                  for n in set(chosen.values())}
+        save(combine(future, chosen, "heure").select(
+            F.col("target").alias("heure"), F.col("predicted").alias("prevu"), "methode"), "prevision_heure")
+        save(combine(future, chosen, "jour").select(
             F.col("day").alias("jour"), F.col("predicted").alias("prevu"), (F.col("predicted") * low).alias("bas"),
             (F.col("predicted") * high).alias("haut"), F.lit(busy).alias("seuil_forte_charge"),
-            (F.col("predicted") >= busy).alias("forte_charge"), F.lit(chosen).alias("methode"),
-            F.lit(origin).alias("origine"), F.lit(coverage).alias("couverture_test")), "prevision_jour")
+            (F.col("predicted") >= busy).alias("forte_charge"), "methode", F.lit(origin).alias("origine"),
+            F.lit(coverage).alias("couverture_test")), "prevision_jour")
         # Prévisions faites la veille pour le lendemain, comparées au réel.
         save(past.filter("day_ahead = 0").select(
             F.col("day").alias("jour"), F.col("actual").alias("reel"), F.col("predicted").alias("prevu")),
             "prevision_suivi")
-        save(spark.createDataFrame([(*r, r[1] == chosen) for r in rows],
-             "jeu string, methode string, grain string, mae double, rmse double, wape double, retenue boolean"),
-             "prevision_evaluation")
+        save(spark.createDataFrame([(*r, chosen.get((r[2], r[3])) == r[1]) for r in rows],
+             "jeu string, methode string, grain string, horizon string, mae double, rmse double, wape double, "
+             "retenue boolean"), "prevision_evaluation")
         publish(spark, ["prevision_heure", "prevision_jour", "prevision_suivi", "prevision_evaluation"])
 
 

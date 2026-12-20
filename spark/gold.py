@@ -8,6 +8,7 @@ import time
 from pyspark.sql import DataFrame, SparkSession
 
 from spark.common import conf, connect, exists, table
+from spark.insights import TABLES as INSIGHTS, insights
 
 
 def register(spark: SparkSession) -> None:
@@ -179,6 +180,7 @@ MEASURES = """
     1 - sum(sla_breached) / nullif(count(sla_breached), 0) AS taux_respect_sla,
     avg(resolution_hours) AS duree_moyenne_h,
     percentile_approx(resolution_hours, 0.5) AS duree_mediane_h,
+    percentile_approx(resolution_hours, 0.9) AS duree_p90_h,
     avg(rating) AS satisfaction_moyenne,
     count(rating) AS evaluations,
     count_if(reopen_count > 0) / nullif(count(first_resolved_at), 0) AS taux_reouverture
@@ -237,6 +239,7 @@ def aggregates(spark: SparkSession) -> None:
         SELECT a.agent_id, a.libelle, {MEASURES}
         FROM fact_tickets f JOIN dim_agent a ON a.agent_id = f.agent_id GROUP BY a.agent_id, a.libelle
     """), "kpi_agent")
+    insights(spark, save)
 
 
 def quality_summary(spark: SparkSession) -> None:
@@ -264,7 +267,7 @@ def quality_summary(spark: SparkSession) -> None:
 
 
 SERVED = ["kpi_global", "kpi_daily", "kpi_agent", "cube_tickets", "rollup_temps", "reconciliation",
-          "kpi_flux_jour", "data_quality"]
+          "kpi_flux_jour", "data_quality", *INSIGHTS]
 
 
 def publish(spark: SparkSession, names: list[str]) -> None:

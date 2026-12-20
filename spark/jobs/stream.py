@@ -13,6 +13,7 @@
 """
 import argparse
 import gc
+import json
 import os
 import signal
 import subprocess
@@ -116,13 +117,29 @@ def score_if_possible(spark) -> None:
         score(spark)
 
 
-def heartbeat(started: datetime) -> None:
-    """Distingue un flux actif sans événement d'un flux arrêté."""
+def kafka_position(query) -> dict:
+    """Positions lues dans Kafka par la requête : preuve mesurée que le bus répond."""
+    progress = query.lastProgress
+    if not progress or not progress.get("sources"):
+        return {}
+    source = progress["sources"][0]
+    total = lambda offsets: sum(n for parts in (json.loads(offsets) if isinstance(offsets, str) else offsets
+                                                or {}).values() for n in parts.values())
+    return {"lu_le": progress["timestamp"], "position": total(source.get("endOffset")),
+            "dernier": total(source.get("latestOffset")), "sujets": len(source.get("endOffset") or {})}
+
+
+def heartbeat(started: datetime, query, memory: dict) -> None:
+    """Distingue un flux actif sans événement d'un flux arrêté, et publie ce que Spark mesure."""
+    try:
+        detail = json.dumps({"kafka": kafka_position(query), "memoire": memory})
+    except (KeyError, TypeError, ValueError, AttributeError):
+        detail = "{}"
     try:
         with connect() as cnx, cnx.cursor() as cur:
-            cur.execute("""INSERT INTO monitoring.heartbeats VALUES ('streaming', now(), %s)
-                           ON CONFLICT (component) DO UPDATE
-                           SET beat_at = excluded.beat_at, started_at = excluded.started_at""", (started,))
+            cur.execute("""INSERT INTO monitoring.heartbeats VALUES ('streaming', now(), %s, %s)
+                           ON CONFLICT (component) DO UPDATE SET beat_at = excluded.beat_at,
+                           started_at = excluded.started_at, detail = excluded.detail""", (started, detail))
     except psycopg2.Error as error:   # le témoin ne doit jamais arrêter le flux
         print(f"témoin de vie non écrit : {error}", flush=True)
 
@@ -192,18 +209,24 @@ def main() -> None:
         query.awaitTermination()
         return
     beat = checked = 0.0
+    memory = {}
     while not query.awaitTermination(3):
         now = time.monotonic()
         if now - beat >= 30:
-            heartbeat(started)
+            heartbeat(started, query, memory)
             beat = now
         # Mesure et arrêt uniquement entre deux micro-lots.
         if now - checked >= HEAP_CHECK_EVERY and not query.status["isTriggerActive"]:
             checked, heap, total = now, heap_share(spark), container_share()
+            memory = {"tas": round(heap, 3), "conteneur": round(total, 3)}
             if ((heap >= HEAP_LIMIT or total >= CONTAINER_LIMIT)
                     and not query.status["isTriggerActive"]):
                 print(f"renouvellement du processus : tas Java occupé à {heap:.0%}, "
                       f"conteneur à {total:.0%}", flush=True)
+                insert("monitoring.job_runs", ["job", "started_at", "finished_at", "status", "rows_processed",
+                                               "message"],
+                       [("stream_renouvellement", started, datetime.now(timezone.utc), "success", None,
+                         f"tas {heap:.0%}, conteneur {total:.0%}")])
                 query.stop()
                 spark.stop()
                 raise SystemExit(RENEW)

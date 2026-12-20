@@ -3,9 +3,10 @@ import json
 import os
 import sys
 import urllib.error
+from datetime import datetime, timezone
 from pathlib import Path
 
-from spark.common import LANDING, connect
+from spark.common import LANDING, connect, insert
 
 
 def query(sql: str, database: str = "analytics", user: str = "analytics"):
@@ -53,6 +54,9 @@ def evaluation() -> None:
     assert chosen[2] > reference, (f"{chosen[0]} (PR-AUC {chosen[2]:.4f}) ne bat pas la "
                                    f"référence ({reference:.4f})")
     print(f"{chosen[0]} bat la meilleure référence : {chosen[2]:.4f} > {reference:.4f}")
+    for row in query("SELECT role, version, pr_auc, brier, avis FROM serving.ml_candidat ORDER BY role DESC"):
+        print("comparaison :", row)
+    print("Aucune mise en service automatique : python -m ml.promote reste une décision humaine.")
 
 
 def mlflow() -> None:
@@ -72,6 +76,11 @@ def dashboard() -> None:
         print(f"serving.{name} : {count} lignes")
         assert count or name == "tickets_a_risque", f"serving.{name} est vide"
     print("KPI calculés le", query("SELECT calcule_le FROM serving.kpi_global")[0][0])
+    run = os.environ.get("AIRFLOW_CTX_DAG_RUN_ID")
+    if run:     # dernière tâche du DAG : toutes les précédentes ont réussi
+        now = datetime.now(timezone.utc)
+        insert("monitoring.job_runs", ["job", "started_at", "finished_at", "status", "rows_processed", "message"],
+               [("dag_complet", now, now, "success", None, run)])
 
 
 if __name__ == "__main__":

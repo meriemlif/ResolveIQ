@@ -32,9 +32,24 @@ def test_last_origin_has_no_known_outcome(spark):
     assert last.count() == 168 and last.filter("actual IS NOT NULL").count() == 0
 
 
-def test_baseline_is_kept_unless_beaten():
-    assert forecast.choose({forecast.WEEK: .30, forecast.MONTH: .25, forecast.POISSON: .25}) == forecast.MONTH
-    assert forecast.choose({forecast.WEEK: .30, forecast.MONTH: .25, forecast.POISSON: .20}) == forecast.POISSON
+def test_baseline_is_kept_unless_clearly_beaten():
+    f = forecast
+    assert f.choose({f.WEEK: .30, f.MONTH: .25, f.POISSON: .247}) == f.MONTH
+    assert f.choose({f.WEEK: .30, f.MONTH: .25, f.POISSON: .20}) == f.POISSON
+
+
+def test_method_is_chosen_per_horizon_on_validation_only():
+    f, rows = forecast, []
+    for grain in ("heure", "jour"):
+        for h in f.HORIZONS:
+            good = f.POISSON if h == f.HORIZONS[0] else f.MONTH
+            for jeu in ("validation 1", "validation 2", "test"):
+                for name in (f.MONTH, f.POISSON):
+                    # Sur le test, l'ordre est inversé : il ne doit avoir aucune influence.
+                    wape = .1 if (name == good) == (jeu != "test") else .3
+                    rows.append((jeu, name, grain, h, 1, 1, wape))
+    chosen = f.select(rows)
+    assert chosen["jour", "J+1"] == f.POISSON and chosen["jour", "J+4 à J+7"] == f.MONTH
 
 
 def test_psi():
