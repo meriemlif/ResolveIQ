@@ -126,6 +126,6 @@ def overview(days: int, categories: list[str], priorities: list[str]) -> dict:
         "categories": [{**c, "taux": ratio(c["echeances"] - c["depassements"], c["echeances"])}
                        for c in by_category],
         "echeances": deadlines,
-        "prioritaires": [queue.public(t) for t in actionable[:8]],
+        "prioritaires": [queue.public(t) for t in actionable[:10]],
         "anomalies": unusual,
     }

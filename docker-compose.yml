@@ -37,6 +37,7 @@ services:
       ANALYTICS_PASSWORD: ${ANALYTICS_PASSWORD}
       GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD}
       RESOLVEIQ_DB_PASSWORD: ${RESOLVEIQ_DB_PASSWORD:?lancer scripts/init-env.ps1}
+      RESOLVEIQ_APP_PASSWORD: ${RESOLVEIQ_APP_PASSWORD:?lancer scripts/init-env.ps1}
       AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD}
       MLFLOW_DB_PASSWORD: ${MLFLOW_DB_PASSWORD}
     ports: ["127.0.0.1:${POSTGRES_PORT:-55432}:5432"]
@@ -197,13 +198,22 @@ services:
     environment:
       PGHOST: postgres
       RESOLVEIQ_DB_PASSWORD: ${RESOLVEIQ_DB_PASSWORD}
+      RESOLVEIQ_APP_PASSWORD: ${RESOLVEIQ_APP_PASSWORD}
+      RESOLVEIQ_RESPONSABLE_PASSWORD: ${RESOLVEIQ_RESPONSABLE_PASSWORD}
+      RESOLVEIQ_ANALYSTE_PASSWORD: ${RESOLVEIQ_ANALYSTE_PASSWORD}
+      RESOLVEIQ_ADMIN_PASSWORD: ${RESOLVEIQ_ADMIN_PASSWORD}
+      # Liens ouverts par le navigateur ; les contrôles d'état passent par le réseau interne.
+      LIEN_MLFLOW: http://127.0.0.1:${MLFLOW_PORT:-15000}
+      LIEN_AIRFLOW: http://127.0.0.1:${AIRFLOW_PORT:-18080}
+      LIEN_GRAFANA: http://127.0.0.1:${GRAFANA_PORT:-13000}
+      LIEN_STREAMLIT: http://127.0.0.1:${DASHBOARD_PORT:-18501}
     ports: ["127.0.0.1:${RESOLVEIQ_PORT:-18600}:8000"]
     depends_on: {postgres: {condition: service_healthy}}
     networks: [bigdata]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 256m
+    mem_limit: 320m
     healthcheck:
       test: ["CMD", "python", "-c",
              "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]

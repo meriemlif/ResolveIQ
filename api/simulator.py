@@ -2,7 +2,7 @@
 from datetime import datetime
 
 from api import queue
-from api.store import cached, conf, rows
+from api.store import Unavailable, cached, conf, rows
 from decision.simulate import outcome, projection, thresholds
 
 SETS = ("validation", "test", "réserve")
@@ -23,9 +23,20 @@ def points(model_name: str, jeu: str) -> list[dict]:
         {"modele": model_name, "jeu": jeu}))
 
 
-def simulate(jeu: str, threshold: float | None, capacity: int | None,
+def available(parameters: dict) -> list[str]:
+    """Jeux mesurés pour la version active. Après une mise en service, le jeu réservé doit être remesuré."""
+    evaluated = cached("jeux", 60, lambda: rows("SELECT jeu, version FROM serving.ml_evaluation WHERE retenu"))
+    found = {r["jeu"] for r in evaluated if r["version"] == parameters["version"]}
+    return [s for s in SETS if s in found]
+
+
+def simulate(jeu: str | None, threshold: float | None, capacity: int | None,
              miss: float | None, false_alarm: float | None) -> dict:
     parameters, d = queue.model(), conf()["decision"]
+    sets = available(parameters)
+    if not sets:
+        raise Unavailable("Aucune évaluation n'est publiée pour la version en service.")
+    jeu = jeu if jeu in sets else sets[-1]
     hypotheses = {
         "recall_target": d["recall_target"], "precision_target": d["precision_target"],
         "daily_capacity": capacity or d["daily_capacity"],
@@ -41,7 +52,7 @@ def simulate(jeu: str, threshold: float | None, capacity: int | None,
     tickets = queue.current()
     return {
         "modele": {"nom": parameters["name"], "version": parameters["version"]},
-        "seuil_actuel": active, "seuil_simule": chosen,
+        "jeux": sets, "seuil_actuel": active, "seuil_simule": chosen,
         "hypotheses": {"capacite": hypotheses["daily_capacity"],
                        "cout_fn": hypotheses["cost_false_negative"],
                        "cout_fp": hypotheses["cost_false_positive"],

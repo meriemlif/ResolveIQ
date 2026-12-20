@@ -3,8 +3,10 @@
 À lancer par scripts/test.ps1, plateforme démarrée. Les totaux sont
 recalculés ici par d'autres requêtes que celles de l'API.
 """
+import http.cookiejar
 import json
 import os
+import secrets
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -21,18 +23,55 @@ from api.store import rows  # noqa: E402
 BASE = os.environ.get("RESOLVEIQ_URL", "http://127.0.0.1:8000")
 
 
+ROLES = ("responsable", "analyste", "admin")
+
+
+class Client:
+    """Un navigateur : il garde son cookie de session."""
+
+    def __init__(self, name=None, password=None):
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        if name:
+            assert self.send("POST", "/session", identifiant=name, mot_de_passe=password) == 200
+
+    def get(self, path, **params):
+        url = f"{BASE}/api{path}?{urllib.parse.urlencode(params, doseq=True)}"
+        with self.opener.open(url, timeout=30) as response:
+            return json.load(response)
+
+    def status(self, path, **params):
+        try:
+            self.get(path, **params)
+            return 200
+        except urllib.error.HTTPError as error:
+            return error.code
+
+    def send(self, method, path, origin=None, **body):
+        headers = {"Content-Type": "application/json", **({"Origin": origin} if origin else {})}
+        request = urllib.request.Request(f"{BASE}/api{path}", json.dumps(body).encode(), headers, method=method)
+        try:
+            with self.opener.open(request, timeout=30) as response:
+                return response.status
+        except urllib.error.HTTPError as error:
+            return error.code
+
+
+_clients = {}
+
+
+def as_role(role):
+    if role not in _clients:
+        _clients[role] = Client(role, os.environ[f"RESOLVEIQ_{role.upper()}_PASSWORD"])
+    return _clients[role]
+
+
 def get(path, **params):
-    url = f"{BASE}/api{path}?{urllib.parse.urlencode(params, doseq=True)}"
-    with urllib.request.urlopen(url, timeout=15) as response:
-        return json.load(response)
+    return as_role("responsable").get(path, **params)
 
 
 def status(path, **params):
-    try:
-        get(path, **params)
-        return 200
-    except urllib.error.HTTPError as error:
-        return error.code
+    return as_role("responsable").status(path, **params)
 
 
 def test_open_tickets_match_the_published_table():
@@ -145,10 +184,14 @@ def test_forecast_is_consistent():
     assert len(f["jours"]) == 7 and len(f["heures"]) == 168
     assert sum(h["prevu"] for h in f["heures"]) == pytest.approx(sum(d["prevu"] for d in f["jours"]))
     assert all(d["bas"] <= d["prevu"] <= d["haut"] for d in f["jours"])
-    kept = {e["methode"] for e in f["evaluation"] if e["retenue"]}
-    best = min((e for e in f["evaluation"] if (e["jeu"], e["grain"]) == ("validation", "heure")),
-               key=lambda e: e["wape"])
-    assert kept == {best["methode"]} == {f["methode"]}
+    used = {}
+    for e in f["evaluation"]:
+        if e["retenue"]:
+            used.setdefault((e["grain"], e["horizon"]), set()).add(e["methode"])
+    # Une seule méthode par grain et horizon, et la prévision affichée emploie bien celle-là.
+    assert len(used) == 6 and all(len(m) == 1 for m in used.values())
+    horizons = ["J+1", "J+2 à J+3", "J+2 à J+3"] + ["J+4 à J+7"] * 4
+    assert [d["methode"] for d in f["jours"]] == [next(iter(used["jour", h])) for h in horizons]
 
 
 def test_drift_separates_inputs_predictions_and_performance():
@@ -158,3 +201,135 @@ def test_drift_separates_inputs_predictions_and_performance():
         for side in (0, 1):
             assert sum(pair[side] for pair in v["repartition"].values()) == pytest.approx(1)
     assert all(w["tickets"] > 0 for w in d["performance"])
+
+
+# --- Comptes et permissions -------------------------------------------------------------------------
+EVERYONE = {"responsable", "analyste", "admin"}
+ACCESS = {
+    "/meta": EVERYONE, "/overview": EVERYONE, "/tickets": EVERYONE, "/prevision": EVERYONE,
+    "/analyse": {"responsable", "analyste"}, "/risques": {"responsable", "analyste"},
+    "/simulateur": {"responsable", "analyste"}, "/satisfaction": {"responsable", "analyste"},
+    "/equipes": {"responsable"}, "/modeles": EVERYONE, "/derive": EVERYONE, "/qualite": EVERYONE,
+    "/supervision": {"analyste", "admin"}, "/comptes": {"admin"},
+}
+
+
+@pytest.mark.parametrize("path", ACCESS)
+def test_each_route_is_guarded_by_the_server(path):
+    assert Client().status(path) == 401
+    assert {r for r in ROLES if as_role(r).status(path) == 200} == ACCESS[path]
+    assert {as_role(r).status(path) for r in EVERYONE - ACCESS[path]} <= {403}
+
+
+def app_database():
+    return psycopg2.connect(host=os.environ.get("PGHOST", "postgres"), dbname="resolveiq",
+                            user="resolveiq_app", password=os.environ["RESOLVEIQ_APP_PASSWORD"])
+
+
+@pytest.fixture
+def temporary():
+    """Nom et mot de passe jetables ; seules les lignes créées par ce test sont retirées ensuite."""
+    name, password = f"test.{secrets.token_hex(4)}", secrets.token_urlsafe(16)
+    yield name, password
+    cnx = app_database()
+    with cnx, cnx.cursor() as cur:
+        cur.execute("DELETE FROM comptes WHERE identifiant = %s", (name,))
+        cur.execute("DELETE FROM connexions WHERE identifiant = %s", (name,))
+    cnx.close()
+
+
+def test_account_life_cycle(temporary):
+    name, password = temporary
+    admin = as_role("admin")
+    assert as_role("analyste").send("POST", "/comptes", identifiant=name, mot_de_passe=password, role="admin") == 403
+    assert admin.send("POST", "/comptes", identifiant=name, mot_de_passe="court", role="analyste") == 422
+    assert admin.send("POST", "/comptes", identifiant=name, mot_de_passe=password, role="roi") == 422
+    assert admin.send("POST", "/comptes", identifiant=name, mot_de_passe=password, role="analyste") == 201
+    assert admin.send("POST", "/comptes", identifiant=name, mot_de_passe=password, role="analyste") == 409
+    person = Client(name, password)
+    assert (person.status("/analyse"), person.status("/equipes")) == (200, 403)
+    # Un changement de rôle ferme la session, puis s'applique à la suivante.
+    assert admin.send("PATCH", f"/comptes/{name}", role="responsable") == 204
+    assert person.status("/analyse") == 401
+    person = Client(name, password)
+    assert person.status("/equipes") == 200
+    changed = secrets.token_urlsafe(16)
+    assert person.send("POST", "/mot-de-passe", actuel="faux", nouveau=changed) == 403
+    assert person.send("POST", "/mot-de-passe", actuel=password, nouveau=changed) == 204
+    assert person.status("/meta") == 401
+    person = Client(name, changed)
+    assert person.send("DELETE", "/session") == 204 and person.status("/meta") == 401
+    assert admin.send("PATCH", f"/comptes/{name}", actif=False) == 204
+    assert Client().send("POST", "/session", identifiant=name, mot_de_passe=changed) == 401
+    assert admin.send("PATCH", "/comptes/admin", actif=False) == 409     # pas de blocage de soi-même
+
+
+def test_password_guessing_is_limited(temporary):
+    name, password = temporary
+    as_role("admin").send("POST", "/comptes", identifiant=name, mot_de_passe=password, role="analyste")
+    codes = [Client().send("POST", "/session", identifiant=name, mot_de_passe="faux") for _ in range(6)]
+    assert codes == [401] * 5 + [429]
+    assert Client().send("POST", "/session", identifiant=name, mot_de_passe=password) == 429
+
+
+def test_writes_from_another_site_are_refused():
+    assert as_role("admin").send("PATCH", "/comptes/analyste", origin="http://ailleurs.test", actif=False) == 403
+
+
+def test_passwords_and_tokens_are_never_stored_in_clear():
+    as_role("admin")
+    cnx = app_database()
+    with cnx, cnx.cursor() as cur:
+        cur.execute("SELECT mot_de_passe FROM comptes")
+        stored = [r[0] for r in cur.fetchall()]
+        cur.execute("SELECT empreinte FROM sessions")
+        tokens = {r[0] for r in cur.fetchall()}
+    cnx.close()
+    clear = {os.environ[f"RESOLVEIQ_{r.upper()}_PASSWORD"] for r in ROLES}
+    assert not clear & set(stored) and len(set(stored)) == len(stored)
+    jar = next(h for h in as_role("admin").opener.handlers if hasattr(h, "cookiejar")).cookiejar
+    cookie = next(iter(jar))
+    assert cookie.value not in tokens and cookie.has_nonstandard_attr("HttpOnly")
+    assert "mot_de_passe" not in json.dumps(as_role("admin").get("/comptes"))
+
+
+# --- Écrans d'analyse : aucun total ne doit être compté deux fois --------------------------------------
+def test_analysis_never_counts_a_ticket_twice():
+    for params in ({}, {"month": "2026-11"}, {"month": "2026-11", "category": "Retour"}):
+        a = get("/analyse", **params)
+        cell = a["cellule"]["tickets"]
+        assert sum(p["tickets"] for p in a["priorites"]) == cell
+        assert sum(s["tickets"] for s in a["statuts"]) == cell
+        assert sum(c["tickets"] for c in a["creneaux"]) == cell
+        if "category" not in params:
+            assert sum(c["tickets"] for c in a["categories"]) == cell
+            assert sum(c["tickets"] for c in a["croisement"]) == cell
+    assert sum(m["tickets"] for m in get("/analyse")["mois"]) == get("/analyse")["cellule"]["tickets"]
+    assert status("/analyse", month="2026-13") == 422
+
+
+def test_risks_cover_the_open_queue():
+    r, niveaux = get("/risques"), get("/tickets", size=5)["niveaux"]
+    total = r["en_cours_de_delai"]
+    assert sum(c["tickets"] for c in r["matrice"]) == total["tickets"] == sum(c["tickets"] for c in r["categories"])
+    assert sum(c["attendus"] for c in r["matrice"]) == pytest.approx(total["attendus"])
+    assert r["hors_delai"] == niveaux["hors_delai"]
+
+
+def test_teams_and_satisfaction_match_the_facts():
+    t = get("/equipes")
+    assert sum(c["tickets"] for c in t["conseillers"]) == t["equipe"]["tickets"]
+    assert all(0 <= c["respect_attendu"] <= 1 and c["marge"] > 0 for c in t["conseillers"])
+    s = get("/satisfaction", months=12)
+    answers = s["ensemble"]["reponses"]
+    for group in ("notes", "mois", "categories", "sla", "reouverture"):
+        assert sum(g["reponses"] for g in s[group]) == answers
+    mean = sum(n["note"] * n["reponses"] for n in s["notes"]) / answers
+    assert s["ensemble"]["note"] == pytest.approx(mean, abs=1e-6)
+
+
+def test_supervision_probes_functions_not_ports():
+    s = as_role("admin").get("/supervision")
+    assert {c["nom"] for c in s["composants"]} >= {"PostgreSQL", "Debezium", "Kafka", "Spark", "Airflow", "MLflow",
+                                                    "Grafana"}
+    assert all(c["preuve"] for c in s["composants"])

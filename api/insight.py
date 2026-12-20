@@ -9,12 +9,12 @@ def forecast() -> dict:
         f"SELECT * FROM serving.{name} ORDER BY {order}"))   # noms internes fixes, jamais saisis
     days = load("prevision_jour", "jour")
     first = days[0] if days else {}
-    return {"origine": first.get("origine"), "methode": first.get("methode"),
+    return {"origine": first.get("origine"),
             "seuil_forte_charge": first.get("seuil_forte_charge"),
             "couverture_test": first.get("couverture_test"),
-            "jours": [{k: d[k] for k in ("jour", "prevu", "bas", "haut", "forte_charge")} for d in days],
+            "jours": [{k: d[k] for k in ("jour", "prevu", "bas", "haut", "forte_charge", "methode")} for d in days],
             "heures": load("prevision_heure", "heure"), "suivi": load("prevision_suivi", "jour"),
-            "evaluation": load("prevision_evaluation", "jeu, grain, wape")}
+            "evaluation": load("prevision_evaluation", "jeu, grain, horizon, wape")}
 
 
 def drift() -> dict:
