@@ -1,12 +1,18 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router'
 import { App } from './App'
 import './index.css'
-import { ApiError } from './lib/api'
+import { ApiError, type Session } from './lib/api'
 
-const client = new QueryClient({
+const client: QueryClient = new QueryClient({
+  // Session expirée : retour à l'écran de connexion, sans perdre la page demandée.
+  queryCache: new QueryCache({ onError: (error) => {
+    if (error instanceof ApiError && error.status === 401) {
+      client.setQueryData<Session>(['session'], (s) => s && { ...s, compte: null })
+    }
+  } }),
   defaultOptions: { queries: {
     staleTime: 10_000,
     // Une demande refusée (4xx) ne réussira pas mieux au second essai.

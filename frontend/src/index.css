@@ -11,8 +11,8 @@
   --color-line: #dfe4de;
   --color-line-strong: #c5cdc6;
   --color-ink: #16201f;
-  --color-ink-2: #47534f;
-  --color-ink-3: #66716d;
+  --color-ink-2: #3a4643;
+  --color-ink-3: #55605c;
   --color-night: #16201f;
   --color-night-2: #22302e;
   --color-brand: #0b766b;
@@ -24,10 +24,11 @@
   --color-warn: #a84a08;
   --color-warn-strong: #c2570c;
   --color-warn-wash: #fdeedd;
-  --text-2xs: 0.6875rem;
+  --text-2xs: 0.75rem;
   --text-2xs--line-height: 1rem;
-  --text-xs: 0.75rem;
-  --text-sm: 0.8125rem;
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.125rem;
+  --text-sm: 0.84375rem;
   --text-sm--line-height: 1.25rem;
   --text-base: 0.875rem;
   --text-base--line-height: 1.375rem;

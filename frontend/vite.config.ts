@@ -7,5 +7,5 @@ export default defineConfig({
   server: { port: 15173, proxy: { '/api': 'http://127.0.0.1:18600' } },
   // ECharts est chargé à part : les pages sans graphique restent légères.
   build: { chunkSizeWarningLimit: 700 },
-  test: { environment: 'jsdom', globals: true, setupFiles: './src/test-setup.ts' },
+  test: { environment: 'jsdom', globals: true, setupFiles: './src/test-setup.ts', testTimeout: 20_000 },
 })

@@ -6,7 +6,7 @@ import { FilterMenu } from '../components/FilterMenu'
 import { Segmented } from '../components/Segmented'
 import { PageHeader } from '../components/Shell'
 import { TicketTable } from '../components/TicketTable'
-import { Empty, Failure, Panel, Skeleton } from '../components/ui'
+import { Empty, Failure, Panel, Waiting } from '../components/ui'
 import { useMeta, useOverview, type Anomaly, type Overview as Data } from '../lib/api'
 import { count, day, percent, plural, points, time } from '../lib/format'
 import { LEVEL_ORDER, LEVELS } from '../lib/levels'
@@ -38,7 +38,11 @@ export function Overview() {
 
 const Loading = () => (
   <div className="space-y-4" aria-busy="true" aria-label="Chargement">
-    <Skeleton className="h-40" /><Skeleton className="h-80" /><Skeleton className="h-64" />
+    <Waiting kind="text" rows={5} />
+    <div className="grid gap-4 min-[87.5rem]:grid-cols-[minmax(0,1fr)_312px]">
+      <Waiting title="À traiter en premier" kind="table" rows={8} /><Waiting title="Échéances d’ici 12 heures" height={150} />
+    </div>
+    <div className="grid gap-4 lg:grid-cols-2"><Waiting title="Tickets créés et résolus" /><Waiting title="Respect du SLA par jour d’échéance" /></div>
   </div>
 )
 
@@ -142,7 +146,7 @@ function Deadlines({ data }: { data: Data }) {
     const bar = { type: 'bar', stack: 'e', barMaxWidth: 16 }
     return {
       ...baseOption, tooltip, yAxis: { ...yAxis, minInterval: 1, splitNumber: 3 },
-      xAxis: { ...xAxis, data: slots.map((s) => time(now + s.heure * 3.6e6)), axisLabel: { color: '#66716d', interval: 2 } },
+      xAxis: { ...xAxis, data: slots.map((s) => time(now + s.heure * 3.6e6)), axisLabel: { color: '#55605c', interval: 2 } },
       series: [
         { ...bar, name: 'À risque', data: slots.map((s) => s.a_risque), itemStyle: { color: SERIES.attention, borderColor: '#fff', borderWidth: 1 } },
         { ...bar, name: 'Autres', data: slots.map((s) => s.autres), itemStyle: { color: SERIES.neutral, borderColor: '#fff', borderWidth: 1 } },
@@ -206,13 +210,13 @@ function SlaChart({ data }: { data: Data }) {
     ...baseOption, legend: undefined, grid: { left: 4, right: 56, top: 12, bottom: 2, containLabel: true },
     tooltip: { ...tooltip, valueFormatter: (v: number | null) => percent(v, 1) },
     xAxis: { ...xAxis, data: s.map((p) => day(p.jour)) },
-    yAxis: { ...yAxis, min: 0, max: 1, interval: 0.25, axisLabel: { color: '#66716d', formatter: (v: number) => percent(v) } },
+    yAxis: { ...yAxis, min: 0, max: 1, interval: 0.25, axisLabel: { color: '#55605c', formatter: (v: number) => percent(v) } },
     series: [{
       ...lineMarks(SERIES.teal), name: 'SLA respecté', data: s.map((p) => p.taux), showSymbol: s.length <= 7,
       areaStyle: { color: SERIES.teal, opacity: 0.08 },
       markLine: average == null ? undefined : {
-        symbol: 'none', silent: true, data: [{ yAxis: average }], lineStyle: { color: '#47534f', width: 1.5, type: [6, 4] },
-        label: { formatter: `Moyenne\n${percent(average, 1)}`, position: 'end', color: '#47534f', fontSize: 11, lineHeight: 14 } },
+        symbol: 'none', silent: true, data: [{ yAxis: average }], lineStyle: { color: '#3a4643', width: 1.5, type: [6, 4] },
+        label: { formatter: `Moyenne\n${percent(average, 1)}`, position: 'end', color: '#3a4643', fontSize: 11, lineHeight: 14 } },
     }],
   }), [s, average])
   return (

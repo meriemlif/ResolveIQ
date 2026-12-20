@@ -3,15 +3,15 @@ import { useEffect, useState, type ComponentProps } from 'react'
 import { FilterMenu } from '../components/FilterMenu'
 import { PageHeader } from '../components/Shell'
 import { TicketTable } from '../components/TicketTable'
-import { Empty, Failure, Panel, Skeleton } from '../components/ui'
+import { Choice, Empty, Failure, Panel, Waiting } from '../components/ui'
 import { useMeta, useTickets, type Level, type Meta } from '../lib/api'
 import { count, percent } from '../lib/format'
 import { LEVEL_ORDER, LEVELS } from '../lib/levels'
 import { useFilters } from '../lib/useFilters'
 
 const SIZE = 25
-const WITHIN = [['2', 'Moins de 2 h'], ['4', 'Moins de 4 h'], ['8', 'Moins de 8 h'], ['24', 'Moins de 24 h']]
-const RISK = [['0.25', '25 % et plus'], ['0.5', '50 % et plus'], ['0.75', '75 % et plus']]
+const WITHIN = [['2', 'Moins de 2 h'], ['4', 'Moins de 4 h'], ['8', 'Moins de 8 h'], ['24', 'Moins de 24 h'], ['48', 'Moins de 48 h']] as const
+const RISK = [['0.25', '25 % et plus'], ['0.5', '50 % et plus'], ['0.75', '75 % et plus']] as const
 const FILTERS = ['category', 'priority', 'q', 'within', 'risk_min', 'unassigned']
 const KEPT = [...FILTERS, 'level', 'sort', 'desc', 'page']
 
@@ -57,8 +57,8 @@ export function Alerts() {
           <SearchBox value={params.get('q') ?? ''} onChange={(q) => set({ q })} />
           <FilterMenu label="Catégorie" options={meta?.categories ?? []} value={params.getAll('category')} onChange={(v) => set({ category: v })} />
           <FilterMenu label="Priorité" options={meta?.priorites ?? []} value={params.getAll('priority')} onChange={(v) => set({ priority: v })} />
-          <Choice label="Temps restant" options={WITHIN} value={params.get('within')} onChange={(v) => set({ within: v })} />
-          <Choice label="Risque actuel" options={RISK} value={params.get('risk_min')} onChange={(v) => set({ risk_min: v })} />
+          <Choice label="Temps restant" all="Temps restant" options={[...WITHIN]} value={params.get('within')} onChange={(v) => set({ within: v })} />
+          <Choice label="Risque actuel" all="Risque actuel" options={[...RISK]} value={params.get('risk_min')} onChange={(v) => set({ risk_min: v })} />
           <button aria-pressed={params.has('unassigned')} onClick={() => set({ unassigned: params.has('unassigned') ? null : 'true' })}
             className={`h-8 rounded-md border px-2.5 font-medium ${params.has('unassigned')
               ? 'border-brand bg-brand-wash text-brand-deep' : 'border-line-strong text-ink-2 hover:text-ink'}`}>
@@ -72,7 +72,7 @@ export function Alerts() {
         </div>
         {level && meta && LEVELS[level] && <p className="px-4 pb-3 text-ink-2">{explain(level, meta.regles)}</p>}
         {error && !data ? <Failure error={error} retry={refetch} />
-          : !data ? <Skeleton className="m-4 h-96" />
+          : !data ? <Waiting kind="table" rows={12} className="border-0" />
           : data.tickets.length === 0 ? (
             <Empty title={filtered ? 'Aucun ticket ne correspond à ces filtres' : 'Aucun ticket à ce niveau'}>
               {filtered && <button onClick={clear} className="font-medium text-brand underline">Effacer les filtres</button>}
@@ -115,17 +115,6 @@ function SearchBox({ value, onChange }: { value: string; onChange: (q: string) =
     </label>
   )
 }
-
-const Choice = ({ label, options, value, onChange }: {
-  label: string; options: string[][]; value: string | null; onChange: (v: string | null) => void
-}) => (
-  <select aria-label={label} value={value ?? ''} onChange={(e) => onChange(e.target.value || null)}
-    className={`h-8 cursor-pointer rounded-md border px-2 font-medium ${value
-      ? 'border-brand bg-brand-wash text-brand-deep' : 'border-line-strong bg-surface text-ink-2 hover:text-ink'}`}>
-    <option value="">{label}</option>
-    {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
-  </select>
-)
 
 const PageButton = ({ label, ...props }: ComponentProps<'button'> & { label: string }) => (
   <button aria-label={label} {...props}

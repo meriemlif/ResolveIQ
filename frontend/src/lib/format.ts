@@ -7,6 +7,13 @@ export const setTimezone = (name: string) => { zone = name }
 
 export const count = (n: number | null | undefined) => (n == null ? NONE : integer.format(n))
 
+export const decimal = (x: number | null | undefined, digits = 1) =>
+  x == null ? NONE : new Intl.NumberFormat('fr-FR', { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(x)
+
+/** « 2026-11 » → « nov. 2026 ». */
+export const month = (key: string, long = false) =>
+  new Intl.DateTimeFormat('fr-FR', { month: long ? 'long' : 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${key}-01`))
+
 export const percent = (x: number | null | undefined, digits = 0) =>
   x == null ? NONE : new Intl.NumberFormat('fr-FR', {
     style: 'percent', minimumFractionDigits: digits, maximumFractionDigits: digits }).format(x)

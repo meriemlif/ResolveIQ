@@ -80,14 +80,18 @@ export interface Overview {
 
 export interface TicketPage { total: number; niveaux: Levels; page: number; taille: number; tickets: Ticket[] }
 
+export interface Account { identifiant: string; role: string; role_libelle: string; permissions: string[] }
+export interface Session { produit: { name: string; tagline: string; timezone: string }; compte: Account | null }
+
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message) }
 }
 
-export async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+async function request<T>(path: string, init: RequestInit): Promise<T> {
+  const { signal } = init
   let response: Response
   try {
-    response = await fetch(`/api${path}`, { signal })
+    response = await fetch(`/api${path}`, init)
   } catch (error) {
     if (signal?.aborted) throw error
     throw new ApiError('Le serveur ne répond pas. Vérifiez que la plateforme est démarrée.', 0)
@@ -97,15 +101,23 @@ export async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
     throw new ApiError(
       typeof body?.detail === 'string' ? body.detail : 'La demande n’a pas pu être traitée.', response.status)
   }
-  return response.json()
+  return (response.status === 204 ? undefined : response.json()) as T
 }
+
+export const get = <T,>(path: string, signal?: AbortSignal) => request<T>(path, { signal })
+export const send = <T = void,>(method: 'POST' | 'PATCH' | 'DELETE', path: string, body?: object) =>
+  request<T>(path, { method, ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) })
 
 const REFRESH = 30_000
 
 export const useMeta = () =>
   useQuery({ queryKey: ['meta'], queryFn: ({ signal }) => get<Meta>('/meta', signal), refetchInterval: REFRESH })
 
-const useLive = <T,>(path: string) =>
+export const useSession = () =>
+  useQuery({ queryKey: ['session'], queryFn: ({ signal }) => get<Session>('/session', signal), staleTime: 300_000 })
+
+/** Lecture périodique. L'ancienne réponse reste affichée pendant qu'une nouvelle arrive. */
+export const useLive = <T,>(path: string) =>
   useQuery({
     queryKey: [path], queryFn: ({ signal }) => get<T>(path, signal),
     refetchInterval: REFRESH, placeholderData: keepPreviousData,

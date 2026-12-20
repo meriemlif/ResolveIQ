@@ -5,7 +5,8 @@ import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
 import { useMemo } from 'react'
 import { useMeta, type Ticket } from '../lib/api'
 import { dateTime, duration } from '../lib/format'
-import { LevelBadge, Priority, Risk } from './ui'
+import { useSheet } from '../lib/useFilters'
+import { LevelText, Priority, Risk } from './ui'
 
 export function Remaining({ ticket: t }: { ticket: Ticket }) {
   if (t.heures_restantes == null) return <span className="text-ink-3">Déjà répondu</span>
@@ -33,9 +34,13 @@ export function TicketTable({ tickets, compact = false, sorting, onSort, dimmed 
 }) {
   const { data: meta } = useMeta()
   const order = meta?.priorites
+  const sheet = useSheet()
+  const uniform = new Set(tickets.map((t) => t.niveau)).size === 1
   const columns = useMemo(() => [
-    column.accessor('id', { header: 'Ticket', enableSorting: false, cell: (c) => <span className="font-medium">{c.getValue()}</span> }),
-    column.accessor('niveau', { header: 'Urgence', enableSorting: false, cell: (c) => <LevelBadge level={c.getValue()} /> }),
+    column.accessor('id', { header: 'Ticket', enableSorting: false, cell: (c) => (
+      <button onClick={(e) => { e.stopPropagation(); sheet.open(c.getValue()) }} aria-label={`Ouvrir la fiche du ticket ${c.getValue()}`}
+        className="font-medium text-brand-deep group-hover:underline">{c.getValue()}</button>) }),
+    ...(uniform ? [] : [column.accessor('niveau', { header: 'Urgence', enableSorting: false, cell: (c) => <LevelText level={c.getValue()} /> })]),
     column.accessor('heures_restantes', { id: 'echeance', header: 'Temps restant', cell: (c) => <Remaining ticket={c.row.original} /> }),
     column.accessor('risque_actualise', { id: 'risque', header: 'Risque actuel', cell: (c) => <Risk value={c.getValue()} strong /> }),
     ...(compact ? [] : [column.accessor('risque_initial', {
@@ -48,8 +53,8 @@ export function TicketTable({ tickets, compact = false, sorting, onSort, dimmed 
       cell: (c) => c.row.original.rouvert ? 'Rouvert' : c.getValue() }),
     column.accessor('conseiller', { header: 'Conseiller', enableSorting: false, meta: { className: compact ? 'hidden' : '' } satisfies Meta,
       cell: (c) => c.getValue() ? `N° ${c.getValue()}` : <span className="text-ink-3">Non affecté</span> }),
-    column.accessor('action', { header: 'Action suggérée', enableSorting: false }),
-  ], [compact, order])
+    column.accessor('action', { header: 'Action suggérée', enableSorting: false, cell: (c) => <span className="block min-w-36 whitespace-normal leading-5">{c.getValue()}</span> }),
+  ], [compact, order, uniform])
   const table = useReactTable({
     data: tickets, columns, getCoreRowModel: getCoreRowModel(), manualSorting: true, enableSorting: !!onSort,
     enableSortingRemoval: true, state: { sorting: sorting ?? [] }, getRowId: (t) => String(t.id),
@@ -82,7 +87,8 @@ export function TicketTable({ tickets, compact = false, sorting, onSort, dimmed 
         </thead>
         <tbody>
           {table.getRowModel().rows.map((row) => (
-            <tr key={row.id} className="border-b border-line last:border-0 hover:bg-canvas">
+            <tr key={row.id} onClick={() => sheet.open(row.original.id)} aria-selected={sheet.id === row.original.id}
+              className={`group cursor-pointer border-b border-line last:border-0 hover:bg-brand-wash/50 ${sheet.id === row.original.id ? 'bg-brand-wash' : ''}`}>
               {row.getVisibleCells().map((cell) => (
                 <td key={cell.id} className={`px-3 whitespace-nowrap first:pl-4 last:pr-4 ${compact ? 'h-10' : 'h-11'} ${hide(cell.column.columnDef.meta)}`}>
                   {flexRender(cell.column.columnDef.cell, cell.getContext())}

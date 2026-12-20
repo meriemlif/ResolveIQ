@@ -1,16 +1,17 @@
 import { CircleOff, Inbox, RotateCw } from 'lucide-react'
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import type { Level } from '../lib/api'
 import { percent } from '../lib/format'
 import { LEVELS } from '../lib/levels'
 
-export function Panel({ title, note, action, children, className = '' }: {
-  title?: string; note?: ReactNode; action?: ReactNode; children: ReactNode; className?: string
+/** `stack` : sur mobile, les commandes passent sous le titre au lieu de l'écraser. */
+export function Panel({ title, note, action, children, className = '', stack }: {
+  title?: string; note?: ReactNode; action?: ReactNode; children: ReactNode; className?: string; stack?: boolean
 }) {
   return (
     <section className={`min-w-0 rounded-panel border border-line bg-surface ${className}`} aria-label={title}>
       {title && (
-        <header className="flex items-start justify-between gap-4 px-4 pt-3.5 pb-2">
+        <header className={`flex items-start justify-between gap-x-4 gap-y-2 px-4 pt-3.5 pb-2 ${stack ? 'max-sm:flex-col' : ''}`}>
           <div className="min-w-0">
             <h2 className="text-base font-semibold">{title}</h2>
             {note && <p className="text-xs text-ink-3">{note}</p>}
@@ -20,6 +21,16 @@ export function Panel({ title, note, action, children, className = '' }: {
       )}
       {children}
     </section>
+  )
+}
+
+/** Niveau en texte, sans pastille : une colonne entière de badges identiques ne dit plus rien. */
+export function LevelText({ level }: { level: Level }) {
+  const { label, icon: Icon, text } = LEVELS[level]
+  return (
+    <span className={`inline-flex items-center gap-1.5 font-medium whitespace-nowrap ${text}`}>
+      <Icon size={14} strokeWidth={2.2} aria-hidden="true" />{label}
+    </span>
   )
 }
 
@@ -84,6 +95,63 @@ export const Empty = ({ title, children }: { title: string; children?: ReactNode
   </div>
 )
 
-export const Skeleton = ({ className = '' }: { className?: string }) => (
-  <div className={`animate-pulse rounded-panel bg-sunken ${className}`} />
+const Bone = ({ className = '', style }: { className?: string; style?: CSSProperties }) =>
+  <span className={`block rounded bg-sunken ${className}`} style={style} />
+
+const HEIGHTS = [38, 55, 47, 70, 62, 81, 58, 74, 66, 88, 52, 43]
+
+/** Attente : même cadre, même titre et même structure que le contenu à venir. */
+export function Waiting({ title, kind = 'chart', rows = 6, height = 220, className }: {
+  title?: string; kind?: 'chart' | 'table' | 'text'; rows?: number; height?: number; className?: string
+}) {
+  return (
+    <Panel title={title} className={className}>
+      <div className="animate-pulse px-4 pb-4" aria-hidden="true">
+        {kind === 'chart' && (
+          <div className="flex items-end gap-[3%] border-b border-line px-2" style={{ height }}>
+            {HEIGHTS.map((h, i) => <Bone key={i} className="flex-1 rounded-b-none" style={{ height: `${h}%` }} />)}
+          </div>
+        )}
+        {kind === 'table' && Array.from({ length: rows }, (_, i) => (
+          <div key={i} className="flex h-10 items-center gap-6 border-b border-line last:border-0">
+            {[16, 12, 20, 14, 10].map((w, j) => <Bone key={j} className="h-2.5" style={{ width: `${w + ((i * 3 + j) % 4)}%` }} />)}
+          </div>
+        ))}
+        {kind === 'text' && (
+          <div className="space-y-3 pt-3">
+            {Array.from({ length: rows }, (_, i) => <Bone key={i} className="h-2.5" style={{ width: `${88 - (i % 3) * 17}%` }} />)}
+          </div>
+        )}
+      </div>
+    </Panel>
+  )
+}
+
+export const Choice = ({ label, options, value, onChange, all }: {
+  label: string; options: (readonly [string, string])[]; value: string | null; onChange: (v: string | null) => void; all?: string
+}) => (
+  <select aria-label={label} value={value ?? ''} onChange={(e) => onChange(e.target.value || null)}
+    className={`h-8 cursor-pointer rounded-md border px-2 font-medium ${value && all !== undefined
+      ? 'border-brand bg-brand-wash text-brand-deep' : 'border-line-strong bg-surface text-ink-2 hover:text-ink'}`}>
+    {all !== undefined && <option value="">{all}</option>}
+    {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
+  </select>
 )
+
+/** Mesure compacte, avec son contexte. */
+export const Figure = ({ label, value, children, className = '' }: {
+  label: string; value: ReactNode; children?: ReactNode; className?: string
+}) => (
+  <div className={className}>
+    <p className="text-sm text-ink-2">{label}</p>
+    <p className="mt-0.5 text-xl font-semibold tracking-tight">{value}</p>
+    {children && <p className="text-xs text-ink-3">{children}</p>}
+  </div>
+)
+
+export const Th = ({ children, right, className = '' }: { children?: ReactNode; right?: boolean; className?: string }) => (
+  <th scope="col" className={`px-3 py-2 font-medium whitespace-nowrap first:pl-4 last:pr-4 ${right ? 'text-right' : ''} ${className}`}>{children}</th>
+)
+export const HEAD = 'border-y border-line bg-canvas text-left text-xs text-ink-3'
+export const ROW = 'border-b border-line last:border-0 hover:bg-canvas'
+export const TD = 'px-3 py-2 first:pl-4 last:pr-4'
