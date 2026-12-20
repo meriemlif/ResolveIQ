@@ -1,7 +1,7 @@
-# SupportAI Analytics
+# ResolveIQ (SupportAI Analytics)
 
-**Pilotage intelligent du service client** : suivi en temps réel des tickets de support et prédiction du
-risque de dépassement des délais de résolution (SLA).
+**Plateforme décisionnelle de pilotage du support client** : suivi en temps réel des tickets, prédiction
+expliquée du risque de dépassement des délais (SLA) et simulation des règles d'alerte.
 
 Projet du module *Processus Décisionnel Big Data*, 5e année IADM, EMSI Casablanca.
 
@@ -27,7 +27,7 @@ choix et ses limites sont dans [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | Analytics | Spark SQL : schéma en étoile, `CUBE`, `ROLLUP` |
 | Machine Learning | Spark MLlib, MLflow 2.19 |
 | Orchestration | Airflow 2.10 |
-| Restitution | Streamlit et Plotly (métier), Grafana 11.4 (monitoring) |
+| Restitution | **ResolveIQ** : React 19, TypeScript, ECharts, API FastAPI. Streamlit en secours, Grafana 11.4 pour le monitoring |
 
 ## Prérequis
 
@@ -44,7 +44,7 @@ powershell -ExecutionPolicy Bypass -File scripts\init-env.ps1
 Crée `.env` avec des mots de passe aléatoires. Ce fichier n'est jamais versionné.
 
 ```powershell
-docker compose build jobs
+docker compose --profile ui build jobs resolveiq
 ```
 
 ## Lancement
@@ -70,11 +70,13 @@ Changer de profil sur une base déjà remplie mélange deux historiques : faire 
 powershell -ExecutionPolicy Bypass -File scripts\start.ps1
 ```
 
-L'option `-SansAirflow` économise environ 1 Go de RAM.
+L'option `-SansAirflow` économise environ 1 Go de RAM ; `-Consultation` ouvre ResolveIQ seul, sur les
+dernières données publiées.
 
 | Interface | Adresse | Compte |
 |---|---|---|
-| Dashboard métier | http://127.0.0.1:18501 | aucun |
+| **ResolveIQ** | http://127.0.0.1:18600 | `responsable`, `analyste` ou `admin` ; mots de passe `RESOLVEIQ_…_PASSWORD` dans `.env` |
+| Streamlit (secours) | http://127.0.0.1:18501 | aucun |
 | Grafana | http://127.0.0.1:13000 | `admin` / `GRAFANA_ADMIN_PASSWORD` dans `.env` |
 | Airflow | http://127.0.0.1:18080 | `admin` / `AIRFLOW_ADMIN_PASSWORD` dans `.env` |
 | MLflow | http://127.0.0.1:15000 | aucun |
@@ -82,46 +84,52 @@ L'option `-SansAirflow` économise environ 1 Go de RAM.
 **3. Orchestration** : dans Airflow, activer le DAG `supportai_pipeline`. L'activer lance une exécution ;
 il tourne ensuite chaque nuit à 2 h (UTC).
 
-## Scénario de démonstration
+## Écrans de ResolveIQ
 
-1. Ouvrir le dashboard (page *Risque SLA*, actualisation automatique) et Grafana.
-2. Simuler l'activité du support :
+| Écran | Question à laquelle il répond | Responsable | Analyste | Admin |
+|---|---|---|---|---|
+| Vue d'ensemble, Centre d'alertes, fiche ticket | Que traiter maintenant, et pourquoi ? | oui | oui | oui |
+| Prévision de charge | Combien de tickets dans les 7 jours ? | oui | oui | oui |
+| Analyse des tickets | Où et quand les délais sont-ils dépassés ? | oui | oui | non |
+| Risques SLA | Où agir en premier ? | oui | oui | non |
+| Simulateur | À partir de quel risque alerter ? | oui | oui | non |
+| Équipes | Qui s'écarte de ce qu'on attend de ses dossiers ? | oui | non | non |
+| Satisfaction | Que disent les clients, selon le délai ? | oui | oui | non |
+| Modèles et dérive | Peut-on se fier au modèle ? | oui | oui | oui |
+| Qualité des données | Que valent les données ? | oui | oui | oui |
+| Supervision | La chaîne fonctionne-t-elle vraiment ? | non | oui | oui |
+| Comptes | Qui a accès à quoi ? | non | non | oui |
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\simulate.ps1 -Duree 180 -Debit 2
-```
+Les droits sont vérifiés par le serveur à chaque demande. ResolveIQ ne modifie jamais les données d'analyse,
+le modèle ni les tickets.
 
-3. Dans un second terminal, créer un ticket et le suivre de PostgreSQL au dashboard :
+## Démonstration
 
-```powershell
-docker compose run --rm -e SPARK_DRIVER_MEMORY=800m -e SPARK_CORES=1 jobs python -m scripts.trace_ticket
-```
-
-4. Montrer le ticket et son score dans *Risque SLA*, les tickets passés à `batch+streaming` ou `streaming`
-   dans *Vue d'ensemble*, puis le débit et le retard dans Grafana.
-
-Lancer les interfaces **au moins 5 minutes avant** de présenter : les premiers micro-lots sont plus lents.
+Le déroulé complet, les phrases à dire et les solutions de secours sont dans
+[docs/SCENARIO_JURY.md](docs/SCENARIO_JURY.md).
 
 ## Résultats obtenus
 
 Mesures du 19/12/2026 sur un portable Intel i5-8365U (4 cœurs), 16 Go de RAM, 7,7 Go pour Docker.
 
-### Modèle (profil `dev`, jeu de test : la période la plus récente, 14 916 tickets)
+### Modèle en service (version 4, régression logistique enrichie, seuil 0,48)
 
-| Modèle | Accuracy | Précision | Rappel | F1 | ROC-AUC | PR-AUC |
-|---|---|---|---|---|---|---|
-| Référence majoritaire | 0,532 | 0 | 0 | 0 | 0,500 | 0,468 |
-| Référence par règle (catégorie × priorité) | 0,572 | 0,527 | 0,836 | 0,646 | 0,625 | 0,567 |
-| **Régression logistique (retenue)** | **0,639** | **0,569** | **0,936** | **0,708** | **0,800** | **0,775** |
-| Random Forest | 0,611 | 0,549 | 0,951 | 0,696 | 0,793 | 0,769 |
+Mesuré sur un **historique réservé** : 15 224 tickets générés à part et jamais utilisés pour les réglages.
 
-Matrice de confusion du modèle retenu : 3 002 vrais négatifs, 4 938 faux positifs, 449 faux négatifs,
-6 527 vrais positifs.
+| Mesure | Version 2 (seuil 0,25) | Version 4 (seuil 0,48) |
+|---|---|---|
+| Précision des alertes | 58,1 % | **69,6 %** |
+| Dépassements détectés (rappel) | **95,0 %** | 79,1 % |
+| F1 | 0,721 | **0,740** |
+| ROC-AUC | 0,810 | **0,821** |
+| PR-AUC | 0,793 | **0,805** |
+| Fausses alertes | 5 028 | **2 536** |
+| Dépassements non signalés | **368** | 1 532 |
 
-**Lecture.** Le modèle classe bien mieux que les références et repère 94 % des dépassements, mais il alerte
-trop : 43 % de ses alertes sont fausses. Le seuil (0,25) a été choisi sur une période calme (21 % de
-dépassements) alors que le test couvre novembre et décembre (47 %). Pour prioriser, mieux vaut trier les
-tickets par score que se fier à la seule alerte.
+**Lecture.** Le gain vient surtout du seuil : deux fois moins de fausses alertes, mais davantage de dépassements
+non signalés à la création. C'est un choix de gestion, que le simulateur permet de discuter. Les comparaisons
+complètes (Random Forest, Gradient Boosting, références, prévision de charge, dérive) sont dans
+[docs/evolution/02_resultats_experimentaux.md](docs/evolution/02_resultats_experimentaux.md).
 
 ### Volumes et durées
 
@@ -136,9 +144,9 @@ tickets par score que se fier à la seule alerte.
 Les deux durées ne se comparent pas directement : celle de 100 000 tickets inclut aussi le démarrage des
 services, le chargement de la source et le catalogue.
 
-- DAG Airflow complet, flux actif : 12 tâches sur 12 réussies, en 12 min 15 s.
-- Du ticket créé dans PostgreSQL à son score dans le dashboard : environ **2 min 30** (146 s et 146 s sur
-  deux essais consécutifs, pendant une simulation d'activité).
+- DAG Airflow complet (20/12, flux en pause) : 14 tâches sur 14 réussies, en 35 minutes, dont 15 d'entraînement.
+- Du ticket créé dans PostgreSQL à son score dans le dashboard : environ **2 min 30** (146, 146
+  et 152 s sur trois essais).
 - Réconciliation : 322 tickets valides créés par le flux dans la source, 322 dans Gold ; les 1 981 tickets
   reçus par les deux chemins sont comptés une seule fois.
 
@@ -155,7 +163,16 @@ services, le chargement de la source et le catalogue.
 ## Tests
 
 ```powershell
-docker compose run --rm jobs python -m pytest -q -p no:cacheprovider /app/tests
+powershell -ExecutionPolicy Bypass -File scripts\test.ps1
+```
+
+Le script enchaîne les tests de la chaîne Spark et du Machine Learning, de l'API (plateforme démarrée) et de
+l'interface. Sur 16 Go de RAM, arrêter d'abord le flux et Airflow.
+
+Pour vérifier que le flux n'a rien perdu ni dupliqué, de PostgreSQL à Silver :
+
+```powershell
+docker compose run --rm -e SPARK_DRIVER_MEMORY=900m -e SPARK_CORES=2 jobs python -m scripts.check_integrity
 ```
 
 Ils couvrent la reproductibilité du générateur, la quarantaine, l'idempotence, les versions tardives, la
@@ -180,6 +197,8 @@ docker compose cp mlflow:/data/reports ./data/reports
 airflow/         DAG et démarrage             ml/            entraînement et prédiction
 config/          référentiel métier           orchestration/ contrôles du DAG
 dashboards/      dashboard Streamlit          quality/       règles Great Expectations
+api/             API et comptes de ResolveIQ  decision/      explication, urgence, simulation
+frontend/        interface React de ResolveIQ
 data_generator/  historique et flux simulés   scripts/       commandes PowerShell et démonstration
 governance/      catalogue et RGPD            spark/         Bronze, Silver, Gold, streaming
 grafana/         monitoring provisionné       tests/         tests Spark et générateur

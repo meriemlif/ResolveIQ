@@ -12,6 +12,8 @@ traiterait des données réelles.
 | Exactitude | Contrôles Great Expectations et quarantaine motivée | `quality/` |
 | Sécurité | Un rôle PostgreSQL par usage, Grafana et Debezium en lecture seule, ports liés à 127.0.0.1, secrets aléatoires dans `.env` | `02_databases.sh`, `docker-compose.yml` |
 | Traçabilité | Source et date d'ingestion par ligne, historique Delta, journal `monitoring.job_runs` | `spark/` |
+| Contrôle d'accès | Comptes propres à ResolveIQ dans une base séparée ; trois rôles au moindre privilège, vérifiés par le serveur ; les mesures par conseiller sont réservées au responsable | `api/auth.py`, `api/main.py` |
+| Protection des comptes | Mots de passe hachés (scrypt, sel aléatoire), session de 8 h en cookie HttpOnly et SameSite=Strict dont seule l'empreinte est stockée, 5 essais par compte en 15 minutes | `api/auth.py` |
 | Transparence du score | Score d'aide à la décision : aucune action automatique sur un client | `ml/predict.py` |
 
 ## Limites à énoncer honnêtement
@@ -20,6 +22,8 @@ traiterait des données réelles.
   tant que Bronze existe.
 - L'effacement n'est pas propagé à Bronze, à la quarantaine, à Kafka (7 jours) ni aux anciennes versions
   Delta : en production, il faudrait un `DELETE` ciblé suivi d'un `VACUUM`.
+- Le journal des connexions garde l'identifiant, l'adresse et l'heure, sans purge automatique : une durée de
+  conservation reste à fixer. Il n'y a ni double authentification ni récupération de mot de passe.
 - Pas de chiffrement TLS entre conteneurs ni de chiffrement au repos : réseau local de démonstration.
 - Le catalogue est un fichier versionné complété automatiquement, pas un outil dédié comme
   DataHub ou OpenMetadata, trop lourds pour 16 Go de RAM.

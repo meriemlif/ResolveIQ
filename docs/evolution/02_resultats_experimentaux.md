@@ -67,19 +67,34 @@ sur 526.
 
 ## 5. Prévision de charge à 7 jours
 
-Erreur relative (WAPE) ; validation de 90 jours, puis test des 60 derniers jours :
+Protocole revu le 20 décembre : trois validations successives de 60 jours, puis test des 60 derniers jours. La
+méthode est choisie par pas de temps (heure, jour) et par horizon (J+1, J+2 à J+3, J+4 à J+7), **sur la
+validation seule**. Un modèle ne remplace une moyenne simple que s'il gagne au moins 0,005.
 
-| Méthode | Validation, heure | Test, heure | Validation, jour | Test, jour |
-|---|---|---|---|---|
-| Semaine précédente | 43,2 % | 38,1 % | 21,6 % | 19,1 % |
-| Moyenne de 4 semaines | 34,4 % | 30,1 % | 16,5 % | **16,3 %** |
-| **Régression de Poisson (retenue)** | **32,1 %** | **29,2 %** | 15,9 % | 17,0 % |
-| Gradient Boosting | 32,3 % | 33,1 % | **15,6 %** | 23,6 % |
+Erreur relative (WAPE), moyenne des horizons :
 
-- Le choix porte sur l'erreur horaire en validation. **Pour le total quotidien, la simple moyenne de
-  4 semaines fait légèrement mieux sur le test.**
-- L'intervalle à 80 % ne couvre que 73,2 % des jours de test : il est un peu trop étroit.
+| Méthode | Validation, jour | Test, jour | Réservé, jour | Validation, heure | Test, heure | Réservé, heure |
+|---|---|---|---|---|---|---|
+| Semaine précédente | 19,1 % | 21,1 % | 19,7 % | 41,0 % | 39,9 % | 37,0 % |
+| **Moyenne de 4 semaines (retenue)** | **15,2 %** | **18,5 %** | 18,3 % | **33,2 %** | 32,1 % | 30,6 % |
+| Régression de Poisson | 20,0 % | 19,2 % | **16,9 %** | 33,9 % | **31,3 %** | **28,6 %** |
+| Gradient Boosting | 21,9 % | 24,8 % | 19,6 % | 35,3 % | 34,5 % | 29,6 % |
+
+Lecture honnête :
+
+- La moyenne de 4 semaines est retenue partout. **La régression de Poisson fait pourtant mieux** sur le jeu
+  réservé, et sur le test au pas horaire.
+- Ce qui la pénalise est la première validation (32,9 % par jour) : elle n'avait alors que peu d'historique
+  avant un pic. Sur les deux suivantes, elle est à égalité ou devant (13,6 %).
+- Le choix n'est pas changé après coup : ce serait sélectionner d'après le test. Avec plus d'historique, la même
+  règle pourra retenir Poisson d'elle-même.
+- L'intervalle visé à 80 % contient 82 % des jours de test, mais 74 % des jours du jeu réservé.
+- Un afflux isolé se répercute sur la semaine suivante : la moyenne le prolonge. L'écran le signale.
 - L'historique ne contient pas deux années complètes : la saison annuelle n'est pas apprise.
+
+Version précédente, pour mémoire : une seule validation de 90 jours retenait la régression de Poisson (test :
+29,2 % par heure, 17,0 % par jour ; intervalle contenant 73 % des jours). Les périodes diffèrent : ces chiffres ne
+se comparent pas directement.
 
 ## 6. Dérive
 
@@ -103,10 +118,23 @@ réentraînement mérite d'être étudié ; il n'est jamais lancé automatiqueme
 | Symptôme | Arrêts « Java heap space », 3 redémarrages en 1 h 30 |
 | Mesure | Environ 25 Mo retenus par passage, même après ramasse-miettes |
 | Cause | Plans et instantanés Delta gardés par Spark ; vider ses caches n'y change presque rien |
-| Correction | Historique Spark borné ; processus renouvelé entre deux micro-lots au-delà de 55 % du tas Java ou 88 % du conteneur |
-| Mémoire native | 2,33 Go occupés sur 2,42 avant ; environ 2,0 Go après limitation (9 minutes, 5 passages) |
-| Vérification | Renouvellement forcé : lots 57 à 61 sans trou ni doublon, aucun redémarrage sur erreur |
-| Réconciliation | 99 728 tickets Silver distincts ; 43 tickets source absents, tous en quarantaine avec motif |
+| Première correction | Processus renouvelé entre deux micro-lots au-delà de 55 % du tas Java ou 88 % du conteneur |
+| **Défaut trouvé ensuite** | Sous activité soutenue, les lots s'enchaînent sans pause : la mémoire n'était **jamais** mesurée (0 renouvellement en 15 minutes avec un seuil abaissé à 25 %) |
+| Correction finale | Contrôle au début de chaque micro-lot, avant toute écriture ; le lot est rejoué par le processus suivant |
 
-Un renouvellement ajoute environ une minute de retard. La fuite elle-même n'est pas corrigée : elle est
-contenue.
+Épreuve du 20 décembre, 0,5 opération par seconde, seuil abaissé à 35 % pour provoquer des cycles :
+
+| Mesure | Résultat |
+|---|---|
+| Renouvellements sous charge | 2 en 19 minutes, aucun échec, aucun redémarrage sur erreur |
+| Retard d'un lot ordinaire | 40 à 47 s |
+| Retard du lot qui suit un renouvellement | 122 à 129 s, soit **environ 80 s de plus** |
+| Reprise après 12 h 17 d'arrêt du PC | 900 événements rattrapés en 4 minutes |
+| Ticket suivi de PostgreSQL au tableau de bord | 2 min 32 |
+| Intégrité (`scripts/check_integrity.py`) | 27 contrôles, 0 anomalie, malgré 7 lots rejoués |
+
+Le contrôle compare les 15 066 messages de Bronze et les 13 116 lignes de la source à Silver : aucun doublon, aucune
+perte. Les 75 lignes absentes de Silver (61 tickets, 14 évaluations) sont en quarantaine avec un motif.
+
+La fuite elle-même n'est pas corrigée : elle est contenue. Avec le réglage normal et une activité ordinaire, un
+seul renouvellement a été observé en deux heures environ.

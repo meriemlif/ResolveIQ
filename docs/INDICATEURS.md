@@ -18,6 +18,23 @@ Les formules sont dans `MEASURES` (`spark/gold.py`), partagées par tous les agr
 La médiane utilise `percentile_approx` (approximation de Spark). Pour regrouper des lignes, il faut
 additionner numérateurs et dénominateurs, jamais faire la moyenne de taux.
 
+## Mesures de ResolveIQ
+
+| Mesure | Définition | À ne pas confondre avec |
+|---|---|---|
+| Risque à la création | Probabilité de dépassement produite par le modèle MLlib en service | Le niveau d'urgence |
+| Risque actuel | Le même score, actualisé selon le temps écoulé et la prise en charge (second modèle) | Un résultat constaté |
+| Niveau d'urgence | Règle de gestion : temps restant et risque actuel, seuils dans `serving` | Une probabilité |
+| Dépassements attendus | Somme des risques actuels d'un groupe de tickets ouverts | Un nombre de dépassements observés |
+| Respect attendu d'un conseiller | Taux obtenu par les tickets comparables (même semaine, priorité et catégorie) | Un objectif fixé |
+| Écart significatif | Écart qui dépasse la marge due au hasard, vu le nombre de tickets | Un jugement sur la personne |
+| CSAT | Part des notes 4 et 5 parmi les **réponses** | L'avis de tous les clients |
+| WAPE | Somme des écarts absolus / volume réel total | Un taux de bonnes réponses |
+| PSI | Écart entre deux répartitions ; 0,1 et 0,25 sont des conventions | Un test statistique |
+
+Un total affiché dans l'analyse lit **une** cellule du cube. Les sous-totaux ne sont jamais additionnés entre
+eux ; les tests de l'API le vérifient.
+
 ## Règles métier de simulation
 
 - Délais SLA : Élevée 8 h, Normale 24 h, Basse 48 h, en heures calendaires. Ce sont des **hypothèses**.

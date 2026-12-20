@@ -1,22 +1,51 @@
 # Conformité au cahier des charges
 
+« Satisfaite » signifie : exécutée et vérifiée, avec une preuve consultable. Les mesures détaillées sont dans
+[evolution/03_audit_final.md](evolution/03_audit_final.md).
+
+## Exigences techniques
+
 | Exigence | État | Preuve |
 |---|---|---|
-| Ingestion en flux (Kafka Connect, Debezium) | Satisfaite | Connecteur PostgreSQL RUNNING ; création, modification et suppression captées |
-| Lakehouse Delta Lake | Satisfaite | 30 tables Delta cataloguées |
-| Great Expectations à l'entrée de Silver | Satisfaite | `quality/rules.py`, rapports HTML, quarantaine motivée |
-| Cube analytique Spark SQL | Satisfaite | `gold.cube_tickets` (`CUBE`), `gold.rollup_temps` (`ROLLUP`) |
-| Modèle Spark MLlib et feature engineering | Satisfaite | Deux modèles, deux références, découpage temporel, test anti-fuite |
-| DAG Airflow sur toute la chaîne | Satisfaite | 12 tâches réussies |
-| Suivi MLflow | Satisfaite | Paramètres, métriques, artefacts, modèle versionné « champion » |
-| Dashboard métier (Superset ou équivalent) | Satisfaite | Streamlit, 5 pages |
-| Monitoring temps réel Grafana | Satisfaite | 13 panneaux provisionnés |
-| Catalogue, sécurité, RGPD | Satisfaite, avec limites | Catalogue en fichier ; effacement non propagé à Bronze et Kafka |
-| Architecture Lambda justifiée, réconciliation Gold | Satisfaite | `docs/ARCHITECTURE.md`, `gold.reconciliation` |
+| Ingestion en flux (Kafka Connect, Debezium) | Satisfaite | Connecteur PostgreSQL RUNNING ; créations, modifications et suppressions captées |
+| Lakehouse Delta Lake | Satisfaite | 51 tables documentées au catalogue |
+| Great Expectations à l'entrée de Silver | Satisfaite | `quality/rules.py`, rapports HTML, quarantaine motivée, écran Qualité des données |
+| Cube analytique Spark SQL | Satisfaite | `gold.cube_tickets` (`CUBE`), `gold.rollup_temps` (`ROLLUP`), écran Analyse des tickets |
+| Modèle Spark MLlib et variables | Satisfaite | Trois algorithmes, deux références, validation à origine glissante, jeu réservé, test anti-fuite |
+| DAG Airflow sur toute la chaîne | Satisfaite | 14 tâches sur 14 réussies le 20 décembre, en 35 minutes |
+| Suivi MLflow | Satisfaite | Paramètres, métriques, artefacts, versions, alias « champion » et « candidat » |
+| Dashboard métier (Superset ou équivalent) | Satisfaite | ResolveIQ (React), et Streamlit en secours |
+| Monitoring temps réel Grafana | Satisfaite | 13 panneaux, requêtes vérifiées par `scripts/check_grafana.py` |
+| Catalogue, sécurité, RGPD | Satisfaite, avec limites | Catalogue consultable dans l'interface ; effacement non propagé à Bronze ni à Kafka |
+| Architecture Lambda justifiée, réconciliation | Satisfaite | `ARCHITECTURE.md`, `gold.reconciliation`, `scripts/check_integrity.py` |
 | Bronze brut, avec source et horodatage | Satisfaite | Colonnes `_source` et `_ingested_at` |
-| Volume justifiant un traitement distribué | Satisfaite | 1 million de tickets, 5 millions de lignes, sur un seul nœud |
-| Dépôt Git, README, docker-compose, génération | Satisfaite en local | **Publication sur GitHub à faire** |
-| Rapport technique de 15 à 20 pages | **À faire** | Préparé séparément |
-| Support de 10 à 15 diapositives | **À faire** | Préparé séparément |
-| Démonstration en direct | Prête, **à répéter** | Scénario du README |
-| Fiche de contribution individuelle | **À compléter** | Modèle dans `docs/CONTRIBUTIONS.md` |
+| Volume justifiant un traitement distribué | Satisfaite, avec limite | 1 million de tickets, 5 millions de lignes, mais sur un seul nœud |
+| Dépôt Git, README, docker-compose, génération | Satisfaite en local | **Publication sur GitHub à faire**, après accord |
+
+## Aide à la décision
+
+| Fonction | État | Où | Réserve |
+|---|---|---|---|
+| Fiche ticket et historique | Satisfaite | Clic sur un ticket | Tickets ouverts seulement |
+| Explication locale du score | Satisfaite | Fiche ticket | Exacte pour le modèle ; elle ne prouve pas une cause |
+| Analyse multidimensionnelle | Satisfaite | Analyse des tickets | — |
+| Risques SLA | Satisfaite | Risques SLA | Les dépassements attendus sont une estimation |
+| Simulateur | Satisfaite | Simulateur | Les coûts sont fictifs, à fixer avec le métier |
+| Performance des équipes | Satisfaite | Équipes | Conseillers simulés |
+| Satisfaction client | Satisfaite | Satisfaction | 38 % de réponses ; associations, pas causes |
+| Performance du modèle | Satisfaite | Modèles | Le jeu réservé partage le générateur |
+| Prévision à 7 jours | Satisfaite | Prévision de charge | Saison annuelle non apprise |
+| Dérive | Satisfaite | Modèles, Dérive | Elle informe ; elle ne relance rien |
+| Qualité et gouvernance | Satisfaite | Qualité des données | — |
+| Supervision | Satisfaite | Supervision | Sondes fonctionnelles, sans envoi d'alerte |
+| Comptes et rôles | Satisfaite | Comptes | Ni double authentification, ni TLS |
+
+## Livrables restants
+
+| Livrable | État |
+|---|---|
+| Rapport technique de 15 à 20 pages | **À compléter** par l'équipe avec les nouveaux résultats ; le document Word n'a pas été modifié |
+| Support de 10 à 15 diapositives | **À faire** |
+| Démonstration en direct | Prête, **à répéter** : [SCENARIO_JURY.md](SCENARIO_JURY.md) |
+| Fiche de contribution individuelle | **À compléter** : [CONTRIBUTIONS.md](CONTRIBUTIONS.md) |
+| Publication sur GitHub | **À faire**, après accord |

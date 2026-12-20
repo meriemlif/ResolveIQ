@@ -29,7 +29,8 @@ if (-not $Consultation) {
 }
 Write-Host @"
 
-ResolveIQ            : http://127.0.0.1:18600
+ResolveIQ            : http://127.0.0.1:18600   (responsable, analyste ou admin ;
+                       mots de passe RESOLVEIQ_..._PASSWORD dans .env)
 Grafana              : http://127.0.0.1:13000   (admin / GRAFANA_ADMIN_PASSWORD dans .env)
 Airflow              : http://127.0.0.1:18080   (admin / AIRFLOW_ADMIN_PASSWORD dans .env)
 MLflow               : http://127.0.0.1:15000
