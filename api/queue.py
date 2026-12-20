@@ -54,6 +54,7 @@ def evaluate(tickets: list[dict], landmark: dict, now: datetime) -> list[dict]:
             "action": action(lvl, bool(t["first_taken_at"]), reopened, verdict),
             "source": t["ingestion_path"], "modele": t["model_name"],
             "modele_version": t["model_version"], "evalue_le": t["predicted_at"],
+            "_variables": t.get("features"),
             "_rang": -(live or 0) * r.weights[t["initial_priority"]]})
     return out
 

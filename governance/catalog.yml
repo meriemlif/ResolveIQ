@@ -40,6 +40,14 @@ tables:
   gold.ml_segments: {grain: "un jeu × un modèle × un segment", source: "ml/train.py + ml/holdout.py", classification: interne, retention_days: 1095, description: "Mesures par catégorie, priorité et mois"}
   gold.ml_priorisation: {grain: "un jeu × une stratégie × une capacité", source: "decision/backtest.py", classification: interne, retention_days: 1095, description: "Dépassements évités par stratégie, en simulation"}
   gold.ml_parametres: {grain: "une ligne", source: "ml/train.py", classification: interne, retention_days: 1095, description: "Paramètres du modèle actif, du risque actualisé et des seuils"}
+  gold.ml_explication: {grain: "une ligne", source: "ml/explain.py", classification: interne, retention_days: 1095, description: "Paramètres du modèle actif à l'échelle d'origine, pour des contributions exactes"}
+  gold.evenements_ouverts: {grain: "un événement d'un ticket ouvert", source: "ml/predict.py", classification: interne, retention_days: 1095, description: "Historique des tickets ouverts, affiché dans la fiche"}
+  gold.prevision_heure: {grain: "une heure à venir", source: "ml/forecast.py", classification: interne, retention_days: 1095, description: "Créations attendues sur 7 jours"}
+  gold.prevision_jour: {grain: "un jour à venir", source: "ml/forecast.py", classification: interne, retention_days: 1095, description: "Total attendu, intervalle et forte charge"}
+  gold.prevision_suivi: {grain: "un jour de test", source: "ml/forecast.py", classification: interne, retention_days: 1095, description: "Prévision de la veille comparée au réel"}
+  gold.prevision_evaluation: {grain: "un jeu × une méthode × un grain", source: "ml/forecast.py", classification: interne, retention_days: 1095, description: "MAE, RMSE et WAPE des méthodes de prévision"}
+  gold.derive_variables: {grain: "une variable", source: "ml/drift.py", classification: interne, retention_days: 1095, description: "PSI entre apprentissage et période récente"}
+  gold.derive_performance: {grain: "une semaine", source: "ml/drift.py", classification: interne, retention_days: 1095, description: "Performances du modèle actif sur les verdicts connus"}
 
 columns:
   client_key: "Pseudonyme du client (SHA-256 avec clé secrète). Donnée personnelle au sens du RGPD."

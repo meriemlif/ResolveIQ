@@ -129,3 +129,47 @@ def test_live_activity_follows_the_history_distribution():
     for q in (.25, .5, .75):
         assert np.quantile(simulated, q) == pytest.approx(real.quantile(q), rel=.08)
     assert demand.rate[:540 * 24].sum() == pytest.approx(100_000)
+
+
+def test_explanation_recovers_the_score_and_isolates_load_from_priority():
+    import math
+
+    from decision.explain import explain
+    document = {
+        "reference": -0.4,
+        "categories": {"category": {"poids": {"Retour": 0.5, "Compte": -0.3}, "reference": 0.1},
+                       "initial_priority": {"poids": {"Élevée": 0.8, "Basse": -0.2}, "reference": 0.3}},
+        "numeriques": {"log_description": {"poids": -0.1, "moyenne": 4.0}},
+        "croisees": {"open_tickets": {"poids": {"Élevée": 0.01, "Basse": 0.002}, "moyenne": 200.0,
+                                      "reference": 0.01 * 60 + 0.002 * 140}}}
+    ticket = {"category": "Retour", "initial_priority": "Élevée", "description_length": 99,
+              "open_tickets": 250}
+    found = explain(document, ticket)
+    # Calcul direct, sans décomposition : ordonnée brute + coefficients × variables.
+    direct = ((-0.4 - 0.1 - 0.3 + 0.1 * 4.0 - 0.88) + 0.5 + 0.8 - 0.1 * math.log1p(99) + 0.01 * 250)
+    assert found["log_odds"] == pytest.approx(direct)
+    assert found["risque"] == pytest.approx(1 / (1 + math.exp(-direct)))
+    assert found["contributions"]["file"] == pytest.approx(0.01 * 50)
+    at_average = explain(document, {**ticket, "open_tickets": 200})
+    assert at_average["contributions"]["file"] == 0
+    assert at_average["contributions"]["priorite"] == pytest.approx(found["contributions"]["priorite"])
+
+
+def test_simulation_follows_its_hypotheses():
+    from decision.simulate import outcome, projection, thresholds
+    points = [{"seuil": 0.0, "vp": 10, "fp": 30, "fn": 0, "vn": 0},
+              {"seuil": 0.5, "vp": 8, "fp": 4, "fn": 2, "vn": 26},
+              {"seuil": 1.0, "vp": 0, "fp": 0, "fn": 10, "vn": 30}]
+    h = {"recall_target": .9, "precision_target": .6, "daily_capacity": 6,
+         "cost_false_negative": 3, "cost_false_positive": 1}
+    assert thresholds(points, 2, h) == {"f1": .5, "rappel": 0, "precision": .5, "capacite": .5, "cout": .5}
+    assert thresholds(points, 2, {**h, "cost_false_negative": 100})["cout"] == 0
+    assert thresholds(points, 2, {**h, "daily_capacity": 5})["capacite"] == 1
+    middle = outcome(points[1], 2, h)
+    assert (middle["signales"], middle["cout"], middle["tient_dans_capacite"]) == (12, 10, True)
+    tickets = [{"sla_verdict": None, "risque_initial": .6, "risque_actualise": .9},
+               {"sla_verdict": None, "risque_initial": .2, "risque_actualise": .1},
+               {"sla_verdict": 1, "risque_initial": .9, "risque_actualise": None}]
+    assert projection(tickets, .5) == {
+        "en_attente": 2, "signales": 1, "depassements_attendus_signales": .9,
+        "depassements_attendus_total": 1.0}

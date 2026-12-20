@@ -135,6 +135,7 @@ services:
       <<: *platform-env
       SPARK_DRIVER_MEMORY: 1g
       SPARK_CORES: "4"
+      MALLOC_ARENA_MAX: "2"        # limite la mémoire native que la JVM garde hors du tas
       STREAM_HEAP_LIMIT: ${STREAM_HEAP_LIMIT:-0.55}
     depends_on:
       connect: {condition: service_healthy}

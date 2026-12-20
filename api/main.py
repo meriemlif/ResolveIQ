@@ -6,11 +6,11 @@ from enum import IntEnum
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Path as Path_, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from api import queue
+from api import insight, queue, simulator, ticket
 from api.overview import freshness, overview
 from api.store import Unavailable, conf
 
@@ -21,6 +21,7 @@ Priority = Literal[tuple(C["priorities"])]
 Level = Literal[queue.LEVELS]
 Categories = Annotated[list[Category], Query()]
 Priorities = Annotated[list[Priority], Query()]
+
 
 class Days(IntEnum):
     semaine, mois, trimestre = 7, 30, 90
@@ -94,6 +95,36 @@ def get_tickets(level: Level | None = None, category: Categories = [], priority:
     found = queue.order(found, sort, desc)
     return {"total": len(found), "niveaux": levels, "page": page, "taille": size,
             "tickets": [queue.public(t) for t in found[(page - 1) * size:page * size]]}
+
+
+@app.get("/api/tickets/{ticket_id}")
+def get_ticket(ticket_id: Annotated[int, Path_(ge=1, le=2**63 - 1)]):
+    found = ticket.detail(ticket_id)
+    if found is None:
+        raise HTTPException(404, "Ce ticket n’est pas, ou n’est plus, dans la file des tickets ouverts.")
+    return found
+
+
+@app.get("/api/simulateur")
+def simulate(jeu: Literal[simulator.SETS] = "réserve",
+             seuil: Annotated[float | None, Query(ge=0, le=1)] = None,
+             capacite: Annotated[int | None, Query(ge=1, le=500)] = None,
+             cout_fn: Annotated[float | None, Query(ge=0, le=1000)] = None,
+             cout_fp: Annotated[float | None, Query(ge=0, le=1000)] = None):
+    """Étudie un seuil sans rien modifier : ni modèle, ni configuration, ni file d'intervention."""
+    return simulator.simulate(jeu, seuil, capacite, cout_fn, cout_fp)
+
+
+@app.get("/api/prevision")
+def get_forecast():
+    """Volumes attendus sur 7 jours, intervalle et erreurs mesurées."""
+    return insight.forecast()
+
+
+@app.get("/api/derive")
+def get_drift():
+    """Dérive des variables, des prédictions et des performances. Information seulement."""
+    return insight.drift()
 
 
 @app.get("/api/{path:path}", include_in_schema=False)

@@ -8,6 +8,8 @@ from pyspark.ml.functions import vector_to_array
 from pyspark.sql import Window
 from pyspark.sql import functions as F
 
+from decision.simulate import rates, thresholds  # noqa: F401  (réutilisés par l'entraînement)
+
 GRID = [i / 100 for i in range(101)]
 
 
@@ -34,40 +36,11 @@ def curve(pred) -> list[dict]:
     return rows[::-1]
 
 
-def rates(c: dict) -> dict:
-    tp, fp, fn, tn = c["vp"], c["fp"], c["fn"], c["vn"]
-    precision = tp / (tp + fp) if tp + fp else 0.0
-    recall = tp / (tp + fn) if tp + fn else 0.0
-    return {"accuracy": (tp + tn) / max(1, tp + fp + fn + tn), "precision": precision,
-            "recall": recall,
-            "f1": 2 * precision * recall / (precision + recall) if precision + recall else 0.0}
-
-
 def areas(pred) -> dict:
     ev = BinaryClassificationEvaluator(rawPredictionCol="score", labelCol="label")
     return {"roc_auc": ev.evaluate(pred, {ev.metricName: "areaUnderROC"}),
             "pr_auc": ev.evaluate(pred, {ev.metricName: "areaUnderPR"}),
             "brier": pred.agg(F.avg(F.pow(F.col("score") - F.col("label"), 2))).first()[0]}
-
-
-def thresholds(points: list[dict], days: float, c: dict) -> dict[str, float]:
-    """Seuil retenu par chaque stratégie, à calculer sur la VALIDATION."""
-    def cost(p):
-        return c["cost_false_negative"] * p["fn"] + c["cost_false_positive"] * p["fp"]
-
-    def first(keep, default):
-        return next((p["seuil"] for p in points if keep(p)), default)
-
-    useful = [p for p in points if p["vp"] + p["fp"]]
-    return {
-        "f1": max(useful, key=lambda p: rates(p)["f1"])["seuil"],
-        "rappel": max((p["seuil"] for p in points if rates(p)["recall"] >= c["recall_target"]),
-                      default=0.0),
-        "precision": first(lambda p: p["vp"] + p["fp"] and rates(p)["precision"]
-                           >= c["precision_target"], 1.0),
-        "capacite": first(lambda p: (p["vp"] + p["fp"]) / days <= c["daily_capacity"], 1.0),
-        "cout": min(points, key=cost)["seuil"],
-    }
 
 
 def calibration(pred) -> list[tuple]:

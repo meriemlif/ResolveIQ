@@ -16,7 +16,7 @@ def step(task_id: str, module: str, minutes: int = 20, **kwargs) -> BashOperator
 
 with DAG(
     dag_id="supportai_pipeline",
-    description="Batch, contrôle du flux, Bronze/Silver/Gold, cube, MLlib, MLflow, prédictions",
+    description="Batch, contrôle du flux, Bronze/Silver/Gold, cube, MLlib, MLflow, prédictions, prévision, dérive",
     start_date=datetime(2026, 12, 1), schedule="0 2 * * *", catchup=False, max_active_runs=1,
     max_active_tasks=1,  # un seul traitement Spark à la fois sur une machine de 16 Go
     default_args={"owner": "supportai", "retries": 1, "retry_delay": timedelta(seconds=30)},
@@ -33,8 +33,10 @@ with DAG(
     evaluate = step("evaluation_modele", "orchestration.checks evaluation", 3)
     registry = step("verification_mlflow", "orchestration.checks mlflow", 3)
     predict = step("predictions", "ml.predict")
+    forecast = step("prevision_charge", "ml.forecast", 30)
+    drift = step("surveillance_derive", "ml.drift")
     dashboard = step("actualisation_dashboard", "orchestration.checks dashboard", 3)
 
     sources >> [bronze, stream]
     bronze >> quality
-    [quality, stream] >> silver >> gold >> cube >> train >> evaluate >> registry >> predict >> dashboard
+    [quality, stream] >> silver >> gold >> cube >> train >> evaluate >> registry >> predict >> forecast >> drift >> dashboard

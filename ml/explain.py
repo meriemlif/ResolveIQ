@@ -74,6 +74,47 @@ def publish_document(spark, model: PipelineModel, meta: dict, train, sample) -> 
     return document
 
 
+def recover(spark, model: PipelineModel, version: str) -> tuple[int, int]:
+    """Retrouve les variables des scores émis avant qu'on les conserve, par l'historique Delta.
+
+    Des événements arrivés en retard ont pu modifier les variables depuis. On relit donc la version
+    de `ml_features` en vigueur lors de chaque prédiction, et on ne garde que les variables qui
+    redonnent exactement le score publié.
+    """
+    from delta.tables import DeltaTable
+
+    from spark.common import table
+
+    path = table("gold", "fact_predictions")
+    missing = (spark.read.format("delta").load(path)
+               .filter((F.col("model_version") == version) & F.col("features").isNull())
+               .join(spark.read.format("delta").load(table("gold", "tickets_ouverts"))
+                     .select("ticket_id"), "ticket_id")
+               .select("ticket_id", "risk_score", "predicted_at").persist())
+    runs = [r["predicted_at"] for r in missing.select("predicted_at").distinct().collect()]
+    history = DeltaTable.forPath(spark, table("gold", "ml_features")).history().select(
+        "version", "timestamp").collect()
+    found = []
+    for run in runs:
+        before = [h["version"] for h in history if h["timestamp"] <= run]
+        if not before:
+            continue
+        past = (spark.read.format("delta").option("versionAsOf", max(before))
+                .load(table("gold", "ml_features"))
+                .join(missing.filter(F.col("predicted_at") == F.lit(run)), "ticket_id"))
+        found += (model.transform(past)
+                  .filter(F.abs(vector_to_array("probability")[1] - F.col("risk_score")) < 1e-9)
+                  .select("ticket_id", F.to_json(F.struct(*INPUTS)).alias("features")).collect())
+    total = missing.count()
+    missing.unpersist()
+    if found:
+        (DeltaTable.forPath(spark, path).alias("t").merge(
+            spark.createDataFrame(found).alias("s"),
+            f"t.ticket_id = s.ticket_id AND t.model_version = '{version}' AND t.features IS NULL")
+         .whenMatchedUpdate(set={"features": "s.features"}).execute())
+    return len(found), total
+
+
 def main() -> None:
     from datetime import datetime
 
@@ -90,6 +131,10 @@ def main() -> None:
         sample = data.orderBy(F.col("created_at").desc()).limit(5000).persist()
         job["rows"] = publish_document(spark, model, meta, train, sample)["lignes_verifiees"]
         score(spark)
+        found, total = recover(spark, model, meta["version"])
+        print(f"Variables retrouvées dans l'historique Delta : {found} scores sur {total}")
+        if found:
+            score(spark)
 
 
 if __name__ == "__main__":

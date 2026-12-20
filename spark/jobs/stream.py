@@ -8,7 +8,8 @@
   celui du batch dans les deux cas ;
 - Spark et Delta gardent environ 25 Mo de plans par passage, même caches vidés. Le processus est
   donc renouvelé entre deux micro-lots quand la mémoire Java encore occupée après nettoyage
-  dépasse STREAM_HEAP_LIMIT ; le checkpoint reprend ensuite exactement au même point.
+  dépasse STREAM_HEAP_LIMIT, ou quand le conteneur approche de sa limite ; le checkpoint reprend
+  ensuite exactement au même point.
 """
 import argparse
 import gc
@@ -18,6 +19,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import psycopg2
 from pyspark.sql import functions as F
@@ -28,6 +30,7 @@ from spark.silver import SCHEMAS, forget, to_silver
 
 GOLD_FULL_EVERY = int(os.environ.get("GOLD_FULL_EVERY", "600"))
 HEAP_LIMIT = float(os.environ.get("STREAM_HEAP_LIMIT", "0.55"))
+CONTAINER_LIMIT = 0.88
 HEAP_CHECK_EVERY = 60
 RENEW = 75   # code de sortie : arrêt volontaire, à relancer aussitôt
 COLUMNS = ["batch_id", "finished_at", "events", "rejected", "duplicates", "duration_ms",
@@ -132,6 +135,16 @@ def heap_share(spark) -> float:
     return (runtime.totalMemory() - runtime.freeMemory()) / runtime.maxMemory()
 
 
+def container_share() -> float:
+    """Part de la mémoire du conteneur réellement occupée, JVM et Python compris (hors cache disque)."""
+    try:
+        limit = Path("/sys/fs/cgroup/memory.max").read_text().strip()
+        stat = dict(line.split() for line in Path("/sys/fs/cgroup/memory.stat").read_text().splitlines())
+        return 0.0 if limit == "max" else int(stat["anon"]) / int(limit)
+    except (OSError, KeyError, ValueError):
+        return 0.0      # hors conteneur : seul le tas Java est surveillé
+
+
 def supervise() -> int:
     """Relance le traitement après un renouvellement ; toute autre sortie est transmise telle quelle."""
     child = None
@@ -186,9 +199,11 @@ def main() -> None:
             beat = now
         # Mesure et arrêt uniquement entre deux micro-lots.
         if now - checked >= HEAP_CHECK_EVERY and not query.status["isTriggerActive"]:
-            checked, share = now, heap_share(spark)
-            if share >= HEAP_LIMIT and not query.status["isTriggerActive"]:
-                print(f"renouvellement du processus : {share:.0%} de la mémoire Java occupée", flush=True)
+            checked, heap, total = now, heap_share(spark), container_share()
+            if ((heap >= HEAP_LIMIT or total >= CONTAINER_LIMIT)
+                    and not query.status["isTriggerActive"]):
+                print(f"renouvellement du processus : tas Java occupé à {heap:.0%}, "
+                      f"conteneur à {total:.0%}", flush=True)
                 query.stop()
                 spark.stop()
                 raise SystemExit(RENEW)

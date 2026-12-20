@@ -51,6 +51,22 @@ decision:
   # la préférence à une priorité métier (3, 2, 1 est évalué en comparaison).
   priority_weights: {"Élevée": 1, "Normale": 1, "Basse": 1}
 
+forecast:
+  validation_days: 90
+  test_days: 60
+
+# Seuils de surveillance : conventions à ajuster à l'usage, jamais des déclencheurs automatiques.
+drift:
+  recent_days: 30
+  performance_weeks: 8
+  minimum_rows: 200
+  psi_watch: 0.10
+  psi_alert: 0.25
+  auc_watch: 0.02             # perte de ROC-AUC par rapport à la validation
+  auc_alert: 0.05
+  calibration_watch: 0.05     # écart moyen entre risque annoncé et fréquence observée
+  calibration_alert: 0.10
+
 product:
   name: ResolveIQ
   tagline: Plateforme décisionnelle de pilotage du support client

@@ -103,3 +103,58 @@ def test_the_database_role_cannot_write():
         with pytest.raises(psycopg2.errors.InsufficientPrivilege):
             cur.execute("DELETE FROM serving.kpi_global")
     cnx.close()
+
+
+def test_ticket_sheet_explains_the_published_score():
+    import math
+    sample = get("/tickets", sort="risque_initial", desc="true", size=20)["tickets"]
+    explained = 0
+    for t in sample:
+        sheet = get(f"/tickets/{t['id']}")
+        assert sheet["ticket"]["id"] == t["id"]
+        published = rows("SELECT action FROM serving.evenements_ouverts WHERE ticket_id = %(i)s", {"i": t["id"]})
+        assert len(sheet["evenements"]) == len(published)
+        e = sheet["explication"]
+        if e:
+            margin = e["log_odds_moyen"] + sum(f["log_odds"] for f in e["facteurs"])
+            assert 1 / (1 + math.exp(-margin)) == pytest.approx(t["risque_initial"], abs=1e-9)
+            explained += 1
+    assert explained >= len(sample) * .9
+    assert status("/tickets/1") == 404
+    assert status("/tickets/abc") == 422
+
+
+def test_simulator_matches_published_matrices_and_changes_nothing():
+    before = get("/meta")["regles"]
+    s = get("/simulateur", jeu="test", seuil=0.3, capacite=10, cout_fn=5, cout_fp=2)
+    row = rows("""SELECT c.* FROM serving.ml_courbes c JOIN serving.ml_evaluation e
+                  ON e.modele = c.modele AND e.jeu = c.jeu
+                  WHERE e.retenu AND c.jeu = 'test' AND c.seuil = 0.3""")[0]
+    found = s["historique"]["simule"]
+    assert [found[k] for k in ("vp", "fp", "fn", "vn")] == [row[k] for k in ("vp", "fp", "fn", "vn")]
+    assert found["cout"] == 5 * row["fn"] + 2 * row["fp"]
+    assert s["projection"]["simule"]["signales"] >= s["projection"]["actuel"]["signales"]
+    assert len(s["historique"]["scenarios"]) == 5
+    assert get("/meta")["regles"] == before
+    assert status("/simulateur", seuil=1.5) == 422
+    assert status("/simulateur", jeu="inconnu") == 422
+
+
+def test_forecast_is_consistent():
+    f = get("/prevision")
+    assert len(f["jours"]) == 7 and len(f["heures"]) == 168
+    assert sum(h["prevu"] for h in f["heures"]) == pytest.approx(sum(d["prevu"] for d in f["jours"]))
+    assert all(d["bas"] <= d["prevu"] <= d["haut"] for d in f["jours"])
+    kept = {e["methode"] for e in f["evaluation"] if e["retenue"]}
+    best = min((e for e in f["evaluation"] if (e["jeu"], e["grain"]) == ("validation", "heure")),
+               key=lambda e: e["wape"])
+    assert kept == {best["methode"]} == {f["methode"]}
+
+
+def test_drift_separates_inputs_predictions_and_performance():
+    d = get("/derive")
+    assert {v["famille"] for v in d["variables"]} == {"variable", "prediction"}
+    for v in d["variables"]:
+        for side in (0, 1):
+            assert sum(pair[side] for pair in v["repartition"].values()) == pytest.approx(1)
+    assert all(w["tickets"] > 0 for w in d["performance"])
