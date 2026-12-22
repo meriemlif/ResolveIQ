@@ -2,14 +2,15 @@
 # RÉELS des tables Delta, et signale toute table non documentée.
 # classification : public | interne | confidentiel (donnée pseudonymisée ou brute d'un client)
 tables:
-  bronze.tickets_batch: {grain: "une ligne de l'export historique", source: "fichiers landing", classification: confidentiel, retention_days: 365, description: "Tickets bruts, colonnes en texte, sans correction"}
+  bronze.tickets_batch: {grain: "une ligne de l'export historique", source: "fichiers landing", classification: confidentiel, retention_days: 365, description: "Tickets bruts : toutes les colonnes de l'export en texte, avec leur schéma d'origine"}
   bronze.ticket_events_batch: {grain: "un événement exporté", source: "fichiers landing", classification: confidentiel, retention_days: 365, description: "Historique brut des actions sur les tickets"}
   bronze.feedbacks_batch: {grain: "une évaluation exportée", source: "fichiers landing", classification: confidentiel, retention_days: 365, description: "Évaluations brutes"}
-  bronze.cdc: {grain: "un message Kafka", source: "Debezium via Kafka", classification: confidentiel, retention_days: 365, description: "Messages CDC intacts avec topic, partition et offset"}
+  bronze.cdc: {grain: "un message Kafka", source: "Debezium via Kafka", classification: confidentiel, retention_days: 365, description: "Messages CDC intacts : clé, en-têtes, contenu, topic, partition, offset"}
   silver.tickets: {grain: "un ticket, dernière version connue", source: "bronze.tickets_batch + bronze.cdc", classification: confidentiel, retention_days: 1095, description: "Tickets typés, dédupliqués, pseudonymisés, sans texte libre"}
   silver.ticket_events: {grain: "un événement", source: "bronze.ticket_events_batch + bronze.cdc", classification: interne, retention_days: 1095, description: "Événements valides"}
   silver.feedbacks: {grain: "une évaluation", source: "bronze.feedbacks_batch + bronze.cdc", classification: confidentiel, retention_days: 1095, description: "Notes valides de 1 à 5"}
-  silver.quarantine: {grain: "une ligne rejetée", source: "toutes les tables Bronze", classification: confidentiel, retention_days: 90, description: "Lignes fautives avec motifs et contenu d'origine"}
+  silver.quarantine: {grain: "une ligne rejetée", source: "toutes les tables Bronze", classification: confidentiel, retention_days: 90, description: "Lignes fautives avec motifs ; identifiants pseudonymisés et texte libre masqué, original dans Bronze"}
+  silver.effacements: {grain: "un client ou un ticket effacé", source: "spark/jobs/erase.py", classification: confidentiel, retention_days: 1095, description: "Pseudonymes des personnes effacées ; empêche leur retour lors d'une relecture"}
   gold.fact_tickets: {grain: "un ticket", source: "silver.*", classification: confidentiel, retention_days: 1095, description: "Fait central : délais, verdict SLA, chemin d'ingestion"}
   gold.fact_ticket_events: {grain: "un événement de ticket", source: "silver.ticket_events", classification: interne, retention_days: 1095, description: "Activité sur les tickets"}
   gold.fact_predictions: {grain: "un ticket × une version de modèle", source: "gold.ml_features + modèle MLlib", classification: interne, retention_days: 1095, description: "Scores émis, jamais réécrits"}
@@ -58,8 +59,11 @@ tables:
 
 columns:
   client_key: "Pseudonyme du client (SHA-256 avec clé secrète). Donnée personnelle au sens du RGPD."
-  owner_id: "Identifiant client d'origine, présent seulement dans Bronze et la quarantaine."
-  description: "Texte libre du client, présent seulement dans Bronze et la quarantaine."
+  owner_id: "Identifiant client d'origine, présent seulement dans Bronze."
+  description: "Texte libre du client, présent seulement dans Bronze."
+  _source_schema: "Schéma du fichier reçu ; permet de rendre à chaque colonne texte son type d'origine."
+  headers: "En-têtes du message Kafka."
+  _erased_at: "Date à laquelle le contenu du message a été vidé à la demande de la personne."
   description_length: "Nombre de caractères de la description ; remplace le texte dans Silver."
   initial_priority: "Priorité à la création, retrouvée à partir des événements de changement."
   first_resolved_at: "Première réponse de résolution ; une réouverture ne l'efface pas."

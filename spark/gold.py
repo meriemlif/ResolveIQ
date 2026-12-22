@@ -250,7 +250,7 @@ def quality_summary(spark: SparkSession) -> None:
                 if exists(spark, path) else 0)
 
     names = ("tickets", "ticket_events", "feedbacks")
-    bronze = sum(count("bronze", f"{n}_batch") for n in names) + count("bronze", "cdc")
+    bronze = sum(count("bronze", f"{n}_batch") for n in names) + count("bronze", "cdc", "value IS NOT NULL")
     silver = sum(count("silver", n) for n in names)
     quarantine = count("silver", "quarantine")
     save(spark.createDataFrame(

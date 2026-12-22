@@ -24,6 +24,7 @@ from api.store import Unavailable
 log = logging.getLogger("resolveiq.auth")
 COOKIE, HOURS = "resolveiq_session", 8
 MAX_FAILURES, MAX_PER_ADDRESS, WINDOW = 5, 30, "15 minutes"
+LOG_KEPT = "180 days"     # durée de conservation du journal des connexions
 
 # Moindre privilège : les mesures individuelles des conseillers sont réservées au responsable, et
 # l'administrateur technique gère la plateforme sans accéder aux analyses du personnel.
@@ -147,6 +148,7 @@ def login(name: str, password: str, address: str) -> tuple[str, dict]:
         token = secrets.token_urlsafe(32)
         if valid:
             cur.execute("DELETE FROM sessions WHERE expire_le < now()")
+            cur.execute(f"DELETE FROM connexions WHERE le < now() - interval '{LOG_KEPT}'")
             cur.execute(f"INSERT INTO sessions VALUES (%s, %s, now() + interval '{HOURS} hours')",
                         (fingerprint(token), account["id"]))
     if not valid:     # après la transaction, pour que l'échec reste consigné

@@ -1,6 +1,7 @@
 """Chemin temps réel : Kafka (Debezium) → Bronze → Silver → Gold, avec Spark Structured Streaming.
 
-- Bronze conserve chaque message Kafka intact, avec sa partition et son offset ;
+- Bronze conserve chaque message Kafka intact, avec sa clé, ses en-têtes, sa partition et son offset ;
+  un message sans contenu (tombstone) est conservé aussi, mais ne produit rien dans Silver ;
 - le checkpoint reprend où le traitement s'est arrêté ; txnAppId/txnVersion empêchent Delta
   d'écrire deux fois un micro-lot rejoué, et le MERGE Silver est idempotent ;
 - les faits, variables, KPI globaux et scores suivent chaque micro-lot ; le cube, les dimensions
@@ -28,6 +29,7 @@ from pyspark.errors import StreamingQueryException
 from pyspark.sql import functions as F
 
 from spark.common import CHECKPOINTS, connect, exists, insert, job_run, lake_lock, session, table
+from spark.erasure import mask_messages
 from spark.gold import build, build_live
 from spark.silver import SCHEMAS, forget, to_silver
 
@@ -80,7 +82,8 @@ class Processor:
             batch.unpersist(blocking=True)
 
     def ingest(self, batch, batch_id: int, events: int, started: float) -> None:
-        (batch.write.format("delta").mode("append").option("txnAppId", "supportai-cdc-bronze")
+        batch = mask_messages(batch)
+        (batch.write.format("delta").mode("append").option("mergeSchema", "true").option("txnAppId", "supportai-cdc-bronze")
          .option("txnVersion", batch_id).save(table("bronze", "cdc")))
         rejected = duplicates = 0
         for name, schema in SCHEMAS.items():
@@ -138,6 +141,16 @@ def score_if_possible(spark) -> None:
 
     if model_available():
         score(spark)
+
+
+def as_received(messages):
+    """Message Kafka complet, tel que reçu, plus l'heure d'ingestion."""
+    value = F.col("value").cast("string")
+    return messages.select(
+        F.col("key").cast("string"), value.alias("value"), "headers", "topic", "partition", "offset",
+        F.col("timestamp").alias("kafka_timestamp"), F.col("timestampType").alias("kafka_timestamp_type"),
+        F.get_json_object(value, "$.source.ts_ms").cast("bigint").alias("event_ts"),
+        F.lit("streaming").alias("_source"), F.current_timestamp().alias("_ingested_at"))
 
 
 def kafka_position(query) -> dict:
@@ -211,18 +224,12 @@ def main() -> None:
     if not (args.once or args.worker):
         raise SystemExit(supervise())
     spark = session("stream")
-    messages = (
+    messages = as_received(
         spark.readStream.format("kafka")
         .option("kafka.bootstrap.servers", os.environ.get("KAFKA_BOOTSTRAP", "kafka:9092"))
         .option("subscribePattern", r"supportai\.support\..*")
         .option("startingOffsets", "earliest").option("maxOffsetsPerTrigger", 20_000)
-        .load()
-        .select(F.col("key").cast("string"), F.col("value").cast("string"), "topic", "partition",
-                "offset", F.col("timestamp").alias("kafka_timestamp"),
-                F.get_json_object(F.col("value").cast("string"), "$.source.ts_ms")
-                .cast("bigint").alias("event_ts"),
-                F.lit("streaming").alias("_source"), F.current_timestamp().alias("_ingested_at"))
-        .filter("value IS NOT NULL"))
+        .option("includeHeaders", "true").load())
     guard = None if args.once else MemoryGuard(spark)
     writer = (messages.writeStream.foreachBatch(Processor(spark, guard))
               .option("checkpointLocation", f"{CHECKPOINTS}/cdc"))

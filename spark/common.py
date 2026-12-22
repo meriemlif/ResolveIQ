@@ -48,6 +48,8 @@ def session(app: str):
         .config("spark.ui.retainedTasks", "200")
         # Journal Delta lu en 4 partitions au lieu de 50 : adapté à une seule machine.
         .config("spark.databricks.delta.snapshotPartitions", "4")
+        # Même raison pour l'inventaire des fichiers par VACUUM (10 000 tâches par défaut).
+        .config("spark.sql.sources.parallelPartitionDiscovery.parallelism", "8")
         .getOrCreate()
     )
     spark.sparkContext.setLogLevel("ERROR")

@@ -3,8 +3,6 @@
 Les deux chemins fournissent les mêmes colonnes brutes en texte ; tout le reste (typage,
 contrôles, quarantaine, déduplication, pseudonymisation, MERGE) n'est écrit qu'ici.
 """
-import os
-
 from delta.tables import DeltaTable
 from pyspark.sql import DataFrame, Window
 from pyspark.sql import functions as F
@@ -12,6 +10,7 @@ from pyspark.sql import functions as F
 from quality.rules import rules
 from quality.validate import run_suite
 from spark.common import conf, exists, table
+from spark.erasure import pseudonym
 
 SCHEMAS = {
     "tickets": {
@@ -29,10 +28,34 @@ SCHEMAS = {
 META = ["_source", "_ingested_at"]
 
 
-def pseudonym(column: str):
-    key = os.environ["PSEUDONYM_KEY"]
-    return F.when(F.col(column).isNotNull(),
-                  F.sha2(F.concat(F.lit(key), F.lit("|"), F.col(column).cast("string")), 256))
+CLIENTS, FREE_TEXT = {"owner_id", "client_id", "actor_id"}, {"title", "description", "detail"}
+
+
+def masked_raw(name: str):
+    """Contenu rejeté sans identifiant client ni texte libre. L'original reste dans Bronze.
+
+    Rejouable : un contenu déjà masqué est laissé tel quel.
+    """
+    row = F.from_json("_raw", ", ".join(f"{c} string" for c in SCHEMAS[name]))
+    fields = []
+    for column in SCHEMAS[name]:
+        value = row[column]
+        if column in CLIENTS:
+            value = F.when(F.length(value) == 64, value).otherwise(pseudonym(value))
+        elif column in FREE_TEXT:
+            value = F.when(value.rlike(r"^\[\d+ caractères\]$"), value).when(
+                value.isNotNull(), F.format_string("[%d caractères]", F.length(value)))
+        fields.append(value.alias(column))
+    return F.to_json(F.struct(*fields))
+
+
+def mask_quarantine(spark) -> None:
+    """Applique le masquage aux lignes mises en quarantaine avant qu'il n'existe."""
+    path = table("silver", "quarantine")
+    if exists(spark, path):
+        for name in SCHEMAS:
+            DeltaTable.forPath(spark, path).update(
+                (F.col("table_name") == name) & (F.col("_raw") != masked_raw(name)), {"_raw": masked_raw(name)})
 
 
 def typed(raw: DataFrame, name: str) -> DataFrame:
@@ -90,7 +113,7 @@ def to_silver(raw: DataFrame, name: str, source: str, html: bool = True,
         rejected = flagged.filter(F.size("_reasons") > 0).select(
             F.lit(name).alias("table_name"), F.col("id").cast("string").alias("record_id"),
             "_reasons", "_raw", *META, F.sha2(F.concat_ws("|", "_source", "_raw"), 256)
-            .alias("reject_key")).dropDuplicates(["reject_key"])
+            .alias("reject_key")).dropDuplicates(["reject_key"]).withColumn("_raw", masked_raw(name))
         n_rejected = flagged.filter(F.size("_reasons") > 0).count()
         if n_rejected:
             upsert(spark, rejected, table("silver", "quarantine"), "t.reject_key = s.reject_key")

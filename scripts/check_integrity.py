@@ -1,12 +1,16 @@
-"""Vérifie que le flux n'a ni perdu ni dupliqué de données, de PostgreSQL à Silver.
+"""Vérifie que les deux chemins n'ont ni perdu, ni dupliqué, ni altéré de données, des sources à Silver.
 
     docker compose run --rm -e SPARK_DRIVER_MEMORY=900m -e SPARK_CORES=2 jobs python -m scripts.check_integrity
 
 Lecture seule. Code de sortie 1 si une anomalie n'est pas expliquée.
 """
+import os
+
 from pyspark.sql import functions as F
 
-from spark.common import connect, session, table
+from spark.common import LANDING, connect, session, table
+from spark.erasure import without_erased
+from spark.jobs.bronze_batch import load_id, restored
 
 # Versions plus récentes que Silver tolérées : elles sont en route dans le flux.
 IN_FLIGHT = "10 minutes"
@@ -38,13 +42,37 @@ def main() -> None:
     bronze = read("bronze", "cdc")
     for r in (bronze.groupBy("topic", "partition").agg(
             F.count("*").alias("n"), F.countDistinct("offset").alias("d"),
-            F.min("offset").alias("a"), F.max("offset").alias("b"),
-            F.sum((F.get_json_object("value", "$.op") == "d").cast("int")).alias("suppressions"))
+            F.min("offset").alias("a"), F.max("offset").alias("b"))
             .orderBy("topic", "partition").collect()):
         name = f"{r.topic.split('.')[-1]}/{r.partition}"
         verdict(f"messages Kafka en double dans Bronze, {name}", r.n - r.d, f"{r.n} messages")
-        # Chaque suppression est suivie d'un message vide, volontairement non conservé.
-        verdict(f"messages Kafka manquants dans Bronze, {name}", max(0, r.b - r.a + 1 - r.d - (r.suppressions or 0)))
+        verdict(f"messages Kafka manquants dans Bronze, {name}", r.b - r.a + 1 - r.d)
+    empty = bronze.filter("value IS NULL").count()
+    deletions = bronze.filter(F.get_json_object("value", "$.op") == "d").count()
+    print(f"INFO   Bronze conserve {deletions} suppression(s) et {empty} message(s) sans contenu")
+
+    # Contenu : chaque message encore présent dans Kafka est comparé, clé et valeur, à sa copie Bronze.
+    where = ["topic", "partition", "offset"]
+    kafka = (spark.read.format("kafka").option("kafka.bootstrap.servers", os.environ.get("KAFKA_BOOTSTRAP", "kafka:9092"))
+             .option("subscribePattern", r"supportai\.support\..*").option("startingOffsets", "earliest").load()
+             .select(*where, F.col("key").cast("string").alias("k"), F.col("value").cast("string").alias("v"))
+             .join(bronze.groupBy("topic", "partition").agg(F.max("offset").alias("lu")), ["topic", "partition"])
+             .filter("offset <= lu"))
+    kept = bronze if "_erased_at" in bronze.columns else bronze.withColumn("_erased_at", F.lit(None).cast("timestamp"))
+    pairs = kafka.join(kept.select(*where, "key", "value", "_erased_at"), where, "left").filter("_erased_at IS NULL")
+    counted = pairs.agg(F.count("*").alias("n"), F.sum(
+        (~(F.col("k").eqNullSafe(F.col("key")) & F.col("v").eqNullSafe(F.col("value")))).cast("int")).alias("bad")).first()
+    verdict("messages dont le contenu Bronze diffère de Kafka", counted.bad or 0, f"{counted.n} messages comparés")
+
+    # Fichiers : l'export est reconstruit depuis Bronze, avec ses types, puis comparé dans les deux sens.
+    for name in ("tickets", "ticket_events", "feedbacks"):
+        copy = read("bronze", f"{name}_batch").filter(F.col("_load_id") == load_id())
+        if "_source_schema" not in copy.columns or copy.filter("_source_schema IS NOT NULL").isEmpty():
+            print(f"INFO   export {name} chargé avant l'enregistrement du schéma d'origine : comparaison impossible")
+            continue
+        file, back = without_erased(spark.read.parquet(f"{LANDING}/{name}.parquet"), name), restored(copy)
+        gap = file.exceptAll(back).count() + back.exceptAll(file).count() + (file.schema != back.schema)
+        verdict(f"lignes de l'export différentes dans Bronze, {name}", gap, f"{file.count()} lignes, types compris")
 
     quarantine = read("silver", "quarantine").withColumn("id", F.col("record_id").cast("long"))
     for name in ("tickets", "ticket_events", "feedbacks"):

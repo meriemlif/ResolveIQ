@@ -3,7 +3,7 @@ import argparse
 
 from spark.common import job_run, lake_lock, session, table
 from spark.jobs.bronze_batch import load_id
-from spark.silver import SCHEMAS, to_silver
+from spark.silver import SCHEMAS, mask_quarantine, to_silver
 
 
 def main() -> None:
@@ -19,6 +19,7 @@ def main() -> None:
             result = to_silver(raw, name, "batch", already_checked=args.already_checked)
             print(f"  silver/{name} : {result}")
             total += result["received"]
+        mask_quarantine(spark)
         report["rows"] = total
 
 
