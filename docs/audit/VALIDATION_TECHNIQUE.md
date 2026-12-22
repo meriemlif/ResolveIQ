@@ -1,5 +1,7 @@
 # ResolveIQ · Contrôle du cahier officiel et validation technique
 
+> Document du 20 décembre, conservé tel quel. État à jour : [validation finale du 22 décembre](VALIDATION_FINALE_20261222.md).
+
 20 décembre 2026 · Révision de l’audit initial · Référence Git protégée `codex/securite-avant-corrections`, caef58e. Seul changement non committé avant intervention, le premier audit a aussi été copié séparément hors dépôt. Aucun secret dans la sauvegarde.
 
 ## 1. Cahier officiel

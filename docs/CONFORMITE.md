@@ -1,7 +1,7 @@
 # Conformité au cahier des charges
 
-La [matrice reconstruite à partir des deux pages du PDF officiel](audit/VALIDATION_TECHNIQUE.md)
-fait référence pour les exigences, les preuves et les réserves. Le tableau ci-dessous récapitule les
+La [validation finale du 22 décembre](audit/VALIDATION_FINALE_20261222.md) fait référence : **17 critères techniques sur 18
+démontrés, 1 partiel**. Elle reprend la grille du [20 décembre](audit/VALIDATION_TECHNIQUE.md), établie à partir des deux pages du PDF. Le tableau ci-dessous récapitule les
 fonctionnalités techniques. Les [mesures initiales](evolution/03_audit_final.md) sont historiques.
 
 ## Exigences techniques
@@ -9,18 +9,18 @@ fonctionnalités techniques. Les [mesures initiales](evolution/03_audit_final.md
 | Exigence | État | Preuve |
 |---|---|---|
 | Ingestion en flux (Kafka Connect, Debezium) | Satisfaite | Connecteur PostgreSQL RUNNING ; créations, modifications et suppressions captées |
-| Lakehouse Delta Lake | Satisfaite | 51 tables documentées au catalogue |
+| Lakehouse Delta Lake | Satisfaite | 53 tables documentées au catalogue |
 | Great Expectations à l'entrée de Silver | Satisfaite | `quality/rules.py`, rapports HTML, quarantaine motivée, écran Qualité des données |
 | Cube analytique Spark SQL | Satisfaite | `gold.cube_tickets` (`CUBE`), `gold.rollup_temps` (`ROLLUP`), écran Analyse des tickets |
 | Modèle Spark MLlib et variables | Satisfaite | Trois algorithmes, deux références, validation à origine glissante, jeu réservé, test anti-fuite |
-| DAG Airflow sur toute la chaîne | Partielle | 14 tâches réussies en exécution manuelle. Le flux est supervisé par le DAG et lancé par Compose |
+| DAG Airflow sur toute la chaîne | Satisfaite, avec une frontière à expliquer | Exécution planifiée du 22/12 : 14 tâches sur 14. Le flux permanent est lancé par Compose et contrôlé par le DAG ([ORCHESTRATION.md](ORCHESTRATION.md)) |
 | Suivi MLflow | Satisfaite | Paramètres, métriques, artefacts, versions, alias « champion » et « candidat » |
 | Dashboard métier (Superset ou équivalent) | Satisfaite | ResolveIQ (React), et Streamlit en secours |
 | Monitoring temps réel Grafana | Satisfaite | 13 panneaux, requêtes vérifiées par `scripts/check_grafana.py` |
-| Catalogue, sécurité, RGPD | Satisfaite, avec limites | Catalogue consultable dans l'interface ; effacement non propagé à Bronze ni à Kafka |
+| Catalogue, sécurité, RGPD | Satisfaite, avec limites | Catalogue consultable dans l'interface ; effacement dans toutes les couches du lakehouse, démontré sur données fictives ; Kafka expire en 7 jours |
 | Architecture Lambda justifiée, réconciliation | Satisfaite | `ARCHITECTURE.md`, `gold.reconciliation`, `scripts/check_integrity.py` |
-| Bronze brut, avec source et horodatage | Partielle | Colonnes `_source` et `_ingested_at`. Enveloppes de suppression conservées, tombstones nuls filtrés |
-| Volume justifiant un traitement distribué | Partielle | Mesure historique à un million de tickets, Spark local, nécessité de distribution à justifier |
+| Bronze brut, avec source et horodatage | Satisfaite | Contenu comparé à Kafka et à l'export : 21 830 messages et 504 634 lignes identiques |
+| Volume justifiant un traitement distribué | Partielle | Un million de tickets traités et comparés à PostgreSQL ([BENCHMARK.md](audit/BENCHMARK.md)) ; la nécessité de plusieurs machines n'est pas démontrée |
 | Dépôt Git, README, docker-compose, génération | Satisfaite en local | Le PDF demande un dépôt Git sans imposer GitHub |
 
 ## Aide à la décision

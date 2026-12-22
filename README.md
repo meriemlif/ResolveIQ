@@ -151,7 +151,8 @@ services, le chargement de la source et le catalogue.
 la jointure, le cube et la fenêtre (× 1,4 à × 2,9). Mesures, méthode et limites :
 [docs/audit/BENCHMARK.md](docs/audit/BENCHMARK.md).
 
-- DAG Airflow complet (20/12, flux en pause) : 14 tâches sur 14 réussies, en 35 minutes, dont 15 d'entraînement.
+- DAG Airflow complet, exécution planifiée du 22/12, flux en pause : 14 tâches sur 14 réussies, en 25 minutes, dont 9
+  d'entraînement.
 - Du ticket créé dans PostgreSQL à son score dans le dashboard : environ **2 min 30** (146, 146
   et 152 s sur trois essais).
 - Réconciliation : 322 tickets valides créés par le flux dans la source, 322 dans Gold ; les 1 981 tickets

@@ -162,7 +162,7 @@ const Governance = () => (
       {[['Données synthétiques', 'Aucun client réel. Ces mesures montrent comment la plateforme traiterait de vraies données.'],
         ['Minimisation', 'Ni nom, ni e-mail, ni téléphone. Le texte libre s’arrête à Bronze ; seule sa longueur est utilisée ensuite.'],
         ['Pseudonymisation', 'L’identifiant client est remplacé par une empreinte SHA-256 à clé secrète. Cela reste une donnée personnelle, pas une donnée anonyme.'],
-        ['Conservation et effacement', 'Une durée par table. Une suppression à la source atteint Silver puis Gold ; Bronze, Kafka et les anciennes versions demanderaient un effacement dédié.']]
+        ['Conservation et effacement', 'Une durée par table. Une suppression à la source atteint Silver puis Gold ; une commande dédiée efface aussi Bronze et les anciennes versions. Kafka expire en 7 jours.']]
         .map(([k, v]) => <div key={k}><dt className="font-semibold">{k}</dt><dd className="mt-0.5 text-ink-2">{v}</dd></div>)}
     </dl>
   </Panel>
