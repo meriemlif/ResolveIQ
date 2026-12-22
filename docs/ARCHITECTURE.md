@@ -56,7 +56,7 @@ Les tickets récents sont volontairement présents dans l'export **et** dans Pos
 | Arrêt du flux | Reprise au checkpoint ; `txnAppId`/`txnVersion` évitent une double écriture dans Bronze |
 | Mémoire de Spark qui se remplit | Processus renouvelé avant toute écriture d'un micro-lot ; ce lot est rejoué en entier |
 | Batch et flux simultanés | Verrou PostgreSQL : un seul écrivain dans Silver et Gold |
-| Suppression à la source | Propagée à Silver, puis à Gold au recalcul suivant |
+| Suppression à la source | Propagée à Silver, puis à Gold au recalcul suivant. Pour effacer aussi Bronze : `spark.jobs.erase` |
 
 ## Choix techniques
 

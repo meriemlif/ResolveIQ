@@ -1,0 +1,39 @@
+Trace brute de l'essai à un million de tickets, 19 décembre 2026, fin à 19:33 UTC.
+Retrouvée le 22 décembre dans le journal de la session de travail ; texte recopié sans modification.
+Lakehouse alors distinct des données actuelles (profil « scale », graine 42), modèle de la première version.
+« rc » est le code retour ; la durée placée après inclut le démarrage de Spark. Total : 767 s, soit 12,8 minutes.
+
+== data_generator.generate_history --profile scale rc=0 35 s
+    "tickets": 1006000,
+    "ticket_events": 3663207,
+    "feedbacks": 378435
+== spark.jobs.bronze_batch rc=0 59 s
+[bronze_batch] success en 54.6 s — lignes : 5047642
+== spark.jobs.quality_batch rc=0 85 s
+[quality_batch] success en 80.6 s — lignes : 5047642
+== spark.jobs.silver_batch --already-checked rc=0 127 s
+  silver/tickets : {'received': 1006000, 'rejected': 8995, 'duplicates': 5000, 'merged': 992005}
+  silver/ticket_events : {'received': 3663207, 'rejected': 0, 'duplicates': 0, 'merged': 3663207}
+  silver/feedbacks : {'received': 378435, 'rejected': 1513, 'duplicates': 0, 'merged': 376922}
+[silver_batch] success en 123.5 s — lignes : 5047642
+== spark.jobs.gold rc=0 172 s
+ tickets              | 992005
+ tickets_ouverts      | 2733
+ tickets_resolus      | 989272
+ tickets_evalues_sla  | 989920
+ depassements_sla     | 243417
+ taux_depassement_sla | 0.24589562792952965
+[gold] success en 169.0 s — lignes : 992005
+== ml.train rc=0 245 s
+Tailles : {'train': 689756, 'validation': 145874, 'test': 148882} Taux de dépassement : {'train': 0.21583574481410817, 'validation': 0.18808012394258058, 'test': 0.4462325868808855}
+2026/12/19 19:29:45 WARNING mlflow.utils.git_utils: Failed to import Git (the Git executable is probably not on your PATH), so Git SHA is not available. Error: Failed to initialize: Bad git executable.
+Référence majoritaire    seuil=0.50 accuracy=0.5538 precision=0.0000 recall=0.0000 f1=0.0000 roc_auc=0.5000 pr_auc=0.4462 {'tp': 0, 'fp': 0, 'fn': 66436, 'tn': 82446}
+Référence par règle      seuil=0.20 accuracy=0.5806 precision=0.5196 recall=0.7977 f1=0.6293 roc_auc=0.6328 pr_auc=0.5498 {'tp': 52999, 'fp': 49009, 'fn': 13437, 'tn': 33437}
+Régression logistique    seuil=0.25 accuracy=0.6446 precision=0.5614 recall=0.9306 f1=0.7003 roc_auc=0.8076 pr_auc=0.7679 {'tp': 61828, 'fp': 48302, 'fn': 4608, 'tn': 34144}
+Random Forest            seuil=0.25 accuracy=0.6087 precision=0.5348 recall=0.9453 f1=0.6832 roc_auc=0.8033 pr_auc=0.7616 {'tp': 62801, 'fp': 54619, 'fn': 3635, 'tn': 27827}
+Modèle retenu : Régression logistique (version 1, seuil 0.25)
+[ml_train] success en 237.3 s — lignes : 984512
+== ml.predict rc=0 44 s
+[ml_predict] success en 39.8 s — lignes : 2733
+146M	/data/landing
+538M	/data/lakehouse

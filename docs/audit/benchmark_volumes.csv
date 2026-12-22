@@ -1,0 +1,7 @@
+tickets,lignes_total,moteur,chargement_s,taille_mo,dont_index_mo,parquet_source_mo,memoire_max_mo
+10000,50312,PostgreSQL,0.9,7.4,0.7,1.2,67
+10000,50312,Spark,23.87,1.2,0.0,1.2,634
+100000,503464,PostgreSQL,2.83,72.0,7.0,12.7,149
+100000,503464,Spark,21.16,11.8,0.0,12.7,814
+1000000,5034076,PostgreSQL,27.5,713.8,69.2,131.4,759
+1000000,5034076,Spark,41.9,116.6,0.0,131.4,1799

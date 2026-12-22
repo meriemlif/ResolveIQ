@@ -14,6 +14,9 @@ ROOT = Path("/tmp/bench")
 AS_OF, SEED, DAYS = 1_766_188_800, 42, 365        # 20 décembre 2025 : fixe, donc données identiques à chaque essai
 
 SQL = {
+    "comptage": ("ticket_events", """
+        SELECT action, count(*) AS n, count(detail) AS details, min(id) AS premier, max(id) AS dernier
+        FROM ticket_events GROUP BY action"""),
     "agregat": ("tickets", """
         SELECT category, priority, count(*) AS n, count(resolved_at) AS resolus, avg({h}) AS moyenne,
                percentile_cont(0.9) WITHIN GROUP (ORDER BY {h}) AS p90

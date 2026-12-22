@@ -82,7 +82,8 @@ dernières données publiées.
 | MLflow | http://127.0.0.1:15000 | aucun |
 
 **3. Orchestration** : dans Airflow, activer le DAG `supportai_pipeline`. L'activer lance une exécution ;
-il tourne ensuite chaque nuit à 2 h (UTC).
+il tourne ensuite chaque nuit à 2 h (UTC). Le partage des rôles entre Compose, le flux et Airflow est expliqué
+dans [docs/ORCHESTRATION.md](docs/ORCHESTRATION.md).
 
 ## Écrans de ResolveIQ
 
@@ -146,6 +147,10 @@ complètes (Random Forest, Gradient Boosting, références, prévision de charge
 Les deux durées ne se comparent pas directement : celle de 100 000 tickets inclut aussi le démarrage des
 services, le chargement de la source et le catalogue.
 
+**PostgreSQL ou Spark ?** Jusqu'à 100 000 tickets, PostgreSQL est plus rapide partout. À un million, Spark démarré gagne sur
+la jointure, le cube et la fenêtre (× 1,4 à × 2,9). Mesures, méthode et limites :
+[docs/audit/BENCHMARK.md](docs/audit/BENCHMARK.md).
+
 - DAG Airflow complet (20/12, flux en pause) : 14 tâches sur 14 réussies, en 35 minutes, dont 15 d'entraînement.
 - Du ticket créé dans PostgreSQL à son score dans le dashboard : environ **2 min 30** (146, 146
   et 152 s sur trois essais).
@@ -160,7 +165,8 @@ services, le chargement de la source et le catalogue.
 - Latence de quelques minutes, car les faits sont recalculés en entier à chaque passage. C'est suffisant
   pour un SLA de 8 h, pas pour une alerte à la seconde.
 - Toute la plateforme occupe presque toute la mémoire d'un PC de 16 Go : fermer les autres applications.
-- L'effacement RGPD ne remonte pas jusqu'à Bronze ni Kafka (voir `governance/RGPD.md`).
+- L'effacement d'une personne couvre toutes les couches du lakehouse, mais se lance à la main et laisse Kafka expirer en
+  7 jours (voir `governance/RGPD.md`).
 
 ## Tests
 
@@ -171,13 +177,13 @@ powershell -ExecutionPolicy Bypass -File scripts\test.ps1
 Le script enchaîne les tests de la chaîne Spark et du Machine Learning, de l'API (plateforme démarrée) et de
 l'interface. Sur 16 Go de RAM, arrêter d'abord le flux et Airflow.
 
-Pour vérifier que le flux n'a rien perdu ni dupliqué, de PostgreSQL à Silver :
+Pour vérifier que rien n'a été perdu, dupliqué ni altéré, de l'export et de Kafka jusqu'à Silver :
 
 ```powershell
 docker compose run --rm -e SPARK_DRIVER_MEMORY=900m -e SPARK_CORES=2 jobs python -m scripts.check_integrity
 ```
 
-Ils couvrent la reproductibilité du générateur, la quarantaine, l'idempotence, les versions tardives, la
+Les tests couvrent la reproductibilité du générateur, la fidélité de Bronze, l'effacement, la quarantaine, l'idempotence, les versions tardives, la
 pseudonymisation, la suppression, les totaux du cube et l'**absence de fuite de données** dans les variables.
 
 ## Gouvernance
@@ -204,6 +210,7 @@ frontend/        interface React de ResolveIQ
 data_generator/  historique et flux simulés   scripts/       commandes PowerShell et démonstration
 governance/      catalogue et RGPD            spark/         Bronze, Silver, Gold, streaming
 grafana/         monitoring provisionné       tests/         tests Spark et générateur
+benchmarks/      comparaison PostgreSQL / Spark
 ingestion/       source PostgreSQL, Debezium  docs/          architecture, indicateurs, contributions
 ```
 

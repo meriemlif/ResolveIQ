@@ -1,0 +1,84 @@
+Sortie de : python scripts/demo_effacement.py, 22 décembre 2026. Données fictives, conteneurs jetables.
+
+
+== 1 000 tickets fictifs
+  "tickets_requested": 1000,
+    "tickets": 1006,
+
+== source PostgreSQL
+999 tickets récents chargés dans la source de démonstration.
+
+== bronze_batch
+[bronze_batch] success en 45.5 s — lignes : 5030 
+
+== silver_batch
+[silver_batch] success en 77.4 s — lignes : 5030 
+
+== gold
+[gold] success en 118.6 s — lignes : 992 
+
+== copie servie
+
+
+== client choisi : celui qui a le plus de tickets
+1048
+
+== AVANT
+  44 fichiers Parquet lus, anciennes versions comprises
+  lignes portant son identifiant  : {'bronze/feedbacks_batch': 4, 'bronze/tickets_batch': 11}
+  lignes portant son pseudonyme   : {'gold/fact_tickets': 11, 'silver/feedbacks': 4, 'silver/tickets': 11}
+
+== à blanc : rien n'est modifié
+  bronze.feedbacks_batch : 4 ligne(s) à effacer
+  bronze.ticket_events_batch : 39 ligne(s) à effacer
+  bronze.tickets_batch : 11 ligne(s) à effacer
+  gold.fact_ticket_events : 39 ligne(s) à effacer
+  gold.fact_tickets : 11 ligne(s) à effacer
+  gold.ml_features : 11 ligne(s) à effacer
+  silver.feedbacks : 4 ligne(s) à effacer
+  silver.quarantine : 0 ligne(s) à effacer
+  silver.ticket_events : 39 ligne(s) à effacer
+  silver.tickets : 11 ligne(s) à effacer
+  serving.tickets_ouverts : 11 ligne(s) à effacer
+ATTENTION : 11 ticket(s) encore présents dans l'application source.
+
+== suppression dans l'application source
+  source support.feedbacks : 4 ligne(s) supprimée(s)
+  source support.ticket_events : 39 ligne(s) supprimée(s)
+  source support.tickets : 11 ligne(s) supprimée(s)
+  source support.users : 1 ligne(s) supprimée(s)
+
+== effacement
+  bronze.feedbacks_batch : 4 ligne(s) effacée(s)
+  bronze.ticket_events_batch : 39 ligne(s) effacée(s)
+  bronze.tickets_batch : 11 ligne(s) effacée(s)
+  gold.fact_ticket_events : 39 ligne(s) effacée(s)
+  gold.fact_tickets : 11 ligne(s) effacée(s)
+  gold.ml_features : 11 ligne(s) effacée(s)
+  silver.feedbacks : 4 ligne(s) effacée(s)
+  silver.quarantine : 0 ligne(s) effacée(s)
+  silver.ticket_events : 39 ligne(s) effacée(s)
+  silver.tickets : 11 ligne(s) effacée(s)
+  serving.tickets_ouverts : 11 ligne(s) effacée(s)
+[effacement] success en 97.3 s — lignes : 180 
+
+== APRÈS
+  47 fichiers Parquet lus, anciennes versions comprises
+  lignes portant son identifiant  : aucune
+  lignes portant son pseudonyme   : {'silver/effacements': 1}
+
+== rejeu complet du même export, qui contient toujours cette personne
+
+== bronze_batch
+[bronze_batch] success en 45.5 s — lignes : 4976 
+
+== silver_batch
+[silver_batch] success en 70.8 s — lignes : 4976 
+
+== gold
+[gold] success en 134.9 s — lignes : 981 
+
+== APRÈS LE REJEU
+  91 fichiers Parquet lus, anciennes versions comprises
+  lignes portant son identifiant  : aucune
+  lignes portant son pseudonyme   : {'silver/effacements': 1}

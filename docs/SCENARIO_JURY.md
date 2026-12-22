@@ -76,7 +76,10 @@ Plus un oubli coûte cher, plus il faut alerter tôt.
 | Vos résultats sont-ils fiables ? | Ils viennent d'un historique généré à part, jamais utilisé pour régler le modèle. Il partage le même générateur : il ne remplace pas de vraies données. |
 | Le simulateur optimise-t-il sur ce jeu ? | Non. Les seuils proposés sont calculés sur la validation, puis seulement mesurés sur le jeu réservé. |
 | Pourquoi Lambda et pas Kappa ? | Kafka ne garde que 7 jours : l'historique ne peut pas en dépendre. Les deux chemins partagent le même code à partir de Silver. |
-| Est-ce vraiment distribué ? | Le code est du Spark, sur un seul nœud ici. Un million de tickets a été traité, sans répartition sur plusieurs machines. |
+| Est-ce vraiment distribué ? | Le code est du Spark, sur un seul nœud ici : le calcul est parallèle, pas réparti sur plusieurs machines. |
+| PostgreSQL n'aurait-il pas suffi ? | Pour 100 000 tickets, si, et il est plus rapide : nous l'avons mesuré. À un million, Spark démarré va jusqu'à 2,9 fois plus vite sur le cube. Nous le gardons surtout parce que le même code sert à l'historique, au flux et à l'apprentissage. |
+| Pourquoi le flux n'est-il pas dans Airflow ? | Une tâche Airflow doit se terminer, un flux ne se termine jamais. Compose le maintient en marche, le DAG vérifie sa santé. |
+| Un client demande l'effacement ? | Une commande l'efface de toutes les couches et un registre empêche son retour lors d'une relecture. Démontré sur des données fictives ; Kafka expire en 7 jours. |
 | Pourquoi comparer les conseillers ? | Nous comparons chacun à ce qu'obtiennent des dossiers semblables, avec une marge de hasard. Ce n'est pas un classement, et seul le responsable y accède. |
 | Le modèle se réentraîne-t-il seul ? | Non. Airflow produit un candidat et le compare ; une personne décide de sa mise en service. |
 
