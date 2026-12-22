@@ -5,7 +5,7 @@ import { Segmented } from '../components/Segmented'
 import { PageHeader } from '../components/Shell'
 import { Failure, HEAD, Panel, ROW, TD, Th, Waiting } from '../components/ui'
 import { useLive } from '../lib/api'
-import { count, dateTime, day, decimal, month, percent, plural } from '../lib/format'
+import { count, dateTime, day, decimal, month, percent } from '../lib/format'
 import { useFilters } from '../lib/useFilters'
 
 interface Evaluation {
@@ -24,7 +24,7 @@ interface Data {
 const SETS: Record<string, [string, string]> = {
   validation: ['Validation', 'Trois périodes successives, utilisées pour choisir le modèle et son seuil.'],
   test: ['Test récent', 'Les 15 % de tickets les plus récents. Déjà consultés pendant la mise au point, ils ne sont plus un contrôle indépendant.'],
-  réserve: ['Historique réservé', 'Un historique généré à part, mesuré une seule fois à la fin. C’est la mesure la plus fiable.'],
+  réserve: ['Historique réservé', 'Autre graine du même générateur, déjà consultée. Ces résultats ne valident pas un nouveau réglage.'],
 }
 
 export function Models() {
@@ -222,16 +222,19 @@ function Drift() {
   const [open, setOpen] = useState<string>()
   if (error && !data) return <Failure error={error} retry={refetch} />
   if (!data) return <div className="grid gap-4 xl:grid-cols-2"><Waiting title="Ce qui a changé" kind="table" rows={10} /><Waiting title="Le modèle classe-t-il encore bien ?" /></div>
+  if (!data.variables.length) return <p>Aucune mesure de dérive disponible.</p>
   const shifted = data.variables.filter((v) => v.niveau !== 'stable' && v.famille === 'variable')
-  const current = data.variables.find((v) => v.variable === (open ?? data.variables[0]?.variable))!
+  const current = data.variables.find((v) => v.variable === open) ?? data.variables[0]
   const weeks = data.performance.filter((w) => w.roc_auc != null)
   const aucs = weeks.map((w) => w.roc_auc)
   const ece = Math.max(...weeks.map((w) => w.ece))
   return (
     <div className="space-y-4">
       <div className="max-w-4xl px-1">
-        <p className="text-lg leading-7 font-medium">{shifted.length ? `${plural(shifted.length, 'variable')} sur ${data.variables.filter((v) => v.famille === 'variable').length} ne ressemblent plus à la période d’apprentissage. Le classement des tickets, lui, tient encore.` : 'Les données récentes ressemblent à celles de l’apprentissage.'}</p>
-        <p className="mt-1 text-ink-2">La plupart des tickets récents arrivent dans des conditions de charge que le modèle a rarement vues. Conséquence : l’ordre des tickets reste fiable (ROC-AUC de {decimal(Math.min(...aucs), 2)} à {decimal(Math.max(...aucs), 2)} selon la semaine), mais le pourcentage annoncé peut s’écarter de la réalité, jusqu’à {decimal(ece * 100, 0)} points en moyenne la semaine la moins bonne. Il faut lire les risques comme un ordre de priorité plus que comme une valeur exacte.</p>
+        <p className="text-lg leading-7 font-medium">Variables à surveiller ou en dérive depuis l’apprentissage · {shifted.length} sur {data.variables.filter((v) => v.famille === 'variable').length}</p>
+        <p className="mt-1 text-ink-2">{weeks.length
+          ? `ROC-AUC hebdomadaire de ${decimal(Math.min(...aucs), 2)} à ${decimal(Math.max(...aucs), 2)}. L’erreur de calibration atteint ${decimal(ece * 100, 1)} points sur la semaine la moins bien calibrée. Vérifiez la part des verdicts connus avant de conclure.`
+          : 'Les verdicts disponibles ne permettent pas encore d’évaluer le classement.'}</p>
       </div>
       <div className="grid gap-4 xl:grid-cols-2">
         <Panel title="Ce qui a changé" note={`${count(current.lignes_recentes)} tickets récents (${day(current.debut)} au ${day(current.fin)}) comparés à l’apprentissage. Cliquez sur une ligne pour voir la répartition.`}>
@@ -244,7 +247,7 @@ function Drift() {
               </tr>))}</tbody>
           </table>
         </Panel>
-        <div className="space-y-4"><Split variable={current} /><Weeks weeks={weeks} /></div>
+        <div className="space-y-4"><Split variable={current} />{weeks.length > 0 && <Weeks weeks={weeks} />}</div>
       </div>
       <p className="px-1 text-xs text-ink-3">Repères usuels du PSI : moins de 0,1 stable, plus de 0,25 changement net. La surveillance informe ; elle ne relance aucun entraînement toute seule.</p>
     </div>

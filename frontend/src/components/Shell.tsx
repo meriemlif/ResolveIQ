@@ -65,7 +65,7 @@ function Pipeline() {
       <p className="flex items-center gap-2 font-medium text-white">
         <span className={`size-2 rounded-full ${dot}`} aria-hidden="true" />{label}
       </p>
-      <p className="mt-0.5">À jour au {dateTime(f.donnees_du)}</p>
+      <p className="mt-0.5">Indicateurs globaux du {dateTime(f.donnees_du)}</p>
       <p>Données synthétiques</p>
     </div>
   )
@@ -136,15 +136,15 @@ export function PageHeader({ title, lead, updated, children }: { title: string; 
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <div className="flex flex-wrap items-baseline gap-x-3">
           <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
-          {!!updated && <p className="text-xs text-ink-3">Calculé à {time(updated)}</p>}
+          {!!updated && <p className="text-xs text-ink-3">Lu à {time(updated)}{f && <> · Indicateurs globaux du {dateTime(f.donnees_du)}</>}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">{children}</div>
       </div>
       {lead && <p className="mt-1 max-w-3xl text-ink-2">{lead}</p>}
       {f && f.etat !== 'a_jour' && (
         <p role="status" className="mt-3 rounded-md bg-warn-wash px-3 py-2 text-sm text-warn">
-          Le flux temps réel est arrêté. Les tickets affichés datent du {dateTime(f.donnees_du)} ; ceux résolus
-          ou créés depuis n’apparaissent pas. Le temps restant, lui, est à jour.
+          {f.flux_actif ? 'Le flux répond mais les indicateurs sont anciens.' : 'Le flux temps réel est arrêté.'}
+          {' '}Dernier calcul global le {dateTime(f.donnees_du)}. Des créations ou résolutions récentes peuvent manquer.
         </p>
       )}
     </div>

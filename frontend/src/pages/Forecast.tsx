@@ -21,7 +21,9 @@ export function Forecast() {
   const { data, error, refetch, dataUpdatedAt } = useLive<Data>('/prevision')
   return (
     <>
-      <PageHeader title="Prévision de charge" updated={dataUpdatedAt} lead="Combien de tickets attendre sur les 7 prochains jours, et avec quelle marge d’erreur." />
+      <PageHeader title="Prévision de charge" updated={dataUpdatedAt} lead={data?.jours.length
+        ? `Du ${day(data.jours[0].jour)} au ${day(data.jours[data.jours.length - 1].jour)} · Prévision publiée sur sept jours, journées entières comprises.`
+        : 'Volume attendu et marge d’erreur sur la période publiée.'} />
       {error && !data ? <Failure error={error} retry={refetch} /> : !data
         ? <div className="space-y-4"><Waiting title="Tickets attendus par jour" height={260} /><div className="grid gap-4 xl:grid-cols-2"><Waiting title="Prévu et réel" /><Waiting title="Fiabilité des méthodes" kind="table" /></div></div>
         : !data.jours.length ? <Panel><Empty title="Aucune prévision publiée" /></Panel> : <Content data={data} />}

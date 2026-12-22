@@ -17,6 +17,15 @@ def cost(c: dict, hypotheses: dict) -> float:
     return hypotheses["cost_false_negative"] * c["fn"] + hypotheses["cost_false_positive"] * c["fp"]
 
 
+def constrained_threshold(validation: list[dict], days: float, policy: dict) -> float | None:
+    """Coût minimal sous plafond MOYEN. En cas d'égalité, préférer moins d'oublis."""
+    if days <= 0:
+        raise ValueError("Durée de validation non positive")
+    feasible = (p for p in validation if p["vp"] + p["fp"] <= days * policy["daily_capacity"])
+    best = min(feasible, key=lambda p: (cost(p, policy), p["fn"], p["fp"], p["seuil"]), default=None)
+    return None if best is None else best["seuil"]
+
+
 def thresholds(points: list[dict], days: float, c: dict) -> dict[str, float]:
     """Seuil retenu par chaque stratégie, à calculer sur la VALIDATION."""
     def first(keep, default):

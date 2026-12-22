@@ -19,7 +19,7 @@ def ratio(part, total) -> float | None:
 
 
 def freshness() -> dict:
-    """État mesuré du pipeline. Un flux actif sans nouvel événement reste « à jour »."""
+    """Le témoin du processus et la date du dernier calcul Gold sont indépendants."""
     def load():
         gold = one("SELECT calcule_le FROM serving.kpi_global")["calcule_le"]
         beat = one("SELECT beat_at, now() AS maintenant FROM monitoring.heartbeats "
@@ -29,8 +29,8 @@ def freshness() -> dict:
         now = one("SELECT now() AS n")["n"]
         running = bool(beat) and now - beat["beat_at"] < timedelta(seconds=120)
         age = (now - gold).total_seconds() / 60
-        state = ("a_jour" if running else "obsolete"
-                 if age > conf()["product"]["stale_after_minutes"] else "flux_arrete")
+        state = ("obsolete" if age > conf()["product"]["stale_after_minutes"]
+                 else "a_jour" if running else "flux_arrete")
         return {"etat": state, "donnees_du": gold, "flux_actif": running,
                 "dernier_signe_du_flux": beat.get("beat_at"),
                 "dernier_evenement": last.get("finished_at")}

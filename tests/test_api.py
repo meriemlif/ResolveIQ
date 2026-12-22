@@ -173,7 +173,14 @@ def test_simulator_matches_published_matrices_and_changes_nothing():
     assert [found[k] for k in ("vp", "fp", "fn", "vn")] == [row[k] for k in ("vp", "fp", "fn", "vn")]
     assert found["cout"] == 5 * row["fn"] + 2 * row["fp"]
     assert s["projection"]["simule"]["signales"] >= s["projection"]["actuel"]["signales"]
-    assert len(s["historique"]["scenarios"]) == 5
+    scenarios = {p["scenario"]: p for p in s["historique"]["scenarios"]}
+    assert set(scenarios) == {"rappel", "precision", "f1", "cout", "capacite", "cout_capacite"}
+    assert len(s["historique"]["scenarios"]) == 6
+    validation = get("/simulateur", capacite=10, cout_fn=5, cout_fp=2)["historique"]
+    assert validation["jeu"] == "validation"
+    feasible = [p for p in validation["courbe"] if p["signales_par_jour"] <= 10]
+    best = min(feasible, key=lambda p: (p["cout"], p["fn"], p["fp"], p["seuil"]))
+    assert scenarios["cout_capacite"]["seuil"] == best["seuil"]
     assert get("/meta")["regles"] == before
     assert status("/simulateur", seuil=1.5) == 422
     assert status("/simulateur", jeu="inconnu") == 422

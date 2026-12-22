@@ -95,6 +95,42 @@ def test_queue_orders_by_level_then_risk_and_counts_every_ticket():
     assert queue.evaluate([], {}, NOW) == []
 
 
+def test_constrained_cost_is_not_the_first_feasible_threshold():
+    from decision.simulate import constrained_threshold
+
+    policy = dict(daily_capacity=5, cost_false_negative=3, cost_false_positive=1)
+    points = [dict(seuil=.2, vp=6, fp=1, fn=0), dict(seuil=.4, vp=4, fp=1, fn=2),
+              dict(seuil=.6, vp=4, fp=0, fn=2)]
+    assert constrained_threshold(points, 1, policy) == .6
+    assert constrained_threshold(points, 2, policy) == .2
+    assert constrained_threshold(points, .5, policy) is None
+
+
+def test_reopened_ticket_keeps_first_resolution_verdict():
+    for delay, verdict in [(0, 0), (1, 1)]:
+        t, = evaluated(ticket(1, sla_due_at=NOW - timedelta(hours=2),
+                              first_resolved_at=NOW - timedelta(hours=2 - delay), reopen_count=1))
+        assert t["sla_verdict"] == verdict and t["rouvert"]
+        assert t["risque_actualise"] is None and t["heures_restantes"] is None
+
+
+def test_live_heartbeat_cannot_hide_stale_gold(monkeypatch):
+    from api import overview
+
+    monkeypatch.setattr(overview, "cached", lambda key, seconds, load: load())
+    results = iter([{"calcule_le": NOW - timedelta(hours=2)}, {"beat_at": NOW}, {}, {"n": NOW}])
+    monkeypatch.setattr(overview, "one", lambda sql: next(results))
+    status = overview.freshness()
+    assert status["flux_actif"] and status["etat"] == "obsolete"
+
+
+def test_unknown_latest_offset_is_not_negative_lag(monkeypatch):
+    from api import technical
+
+    monkeypatch.setattr(technical, "beat", lambda: ({"kafka": {"dernier": 0, "position": 15463}}, True))
+    assert technical.kafka()[0] == "inconnu"
+
+
 def test_queue_filters():
     from api import queue
 

@@ -30,7 +30,8 @@ const SCENARIOS: Record<string, (h: Data['hypotheses']) => string> = {
   rappel: (h) => `Manquer moins de ${percent(1 - h.rappel_cible)} des dépassements`,
   precision: (h) => `Au moins ${percent(h.precision_cible)} d’alertes justifiées`,
   f1: () => 'Équilibrer les deux erreurs', cout: () => 'Coût hypothétique minimal',
-  capacite: (h) => `Tenir ${h.capacite} alertes par jour`,
+  capacite: (h) => `Premier seuil sous ${h.capacite} alertes/j en moyenne`,
+  cout_capacite: (h) => `Coût minimal sous ${h.capacite} alertes/j en moyenne`,
 }
 
 /** Valeur stabilisée : le serveur n'est interrogé qu'après la fin du geste. */
@@ -71,7 +72,9 @@ function Content({ data, draft, change, reset }: { data: Data; draft: Record<str
         <section className="space-y-4">
           <Heading letter="A" title="Ce qu’aurait donné ce seuil">
             {SETS[data.historique.jeu]} : {count(data.historique.tickets)} tickets dont l’issue est connue, sur {count(data.historique.jours)} jours.
-            {data.historique.jeu === 'réserve' && ' Ces tickets n’ont servi ni à entraîner le modèle, ni à choisir son seuil.'}
+            {data.historique.jeu === 'validation'
+              ? ' Les scénarios sont choisis sur ces périodes. Les résultats servent au réglage.'
+              : ' Historique déjà consulté. Ne pas ajuster le seuil sur ces résultats.'}
           </Heading>
           <TradeOff now={now} next={next} />
           <div className="grid gap-4 min-[87.5rem]:grid-cols-2">
@@ -311,14 +314,14 @@ function Table({ data, now, next }: { data: Data; now: Outcome; next: Outcome })
 
 function Capacity({ data, next }: { data: Data; next: Outcome }) {
   const capacities = [...new Set(data.priorisation.map((s) => s.capacite_heure))]
-  const [hourly, setHourly] = useState(capacities[0] ?? 1)
+  const [hourly, setHourly] = useState(capacities.includes(2) ? 2 : capacities[0] ?? 1)
   const rows = data.priorisation.filter((s) => s.capacite_heure === hourly)
   const cap = data.hypotheses.capacite
   const over = next.signales_par_jour > cap
   return (
     <Panel title="Quand l’équipe ne peut pas tout traiter" stack action={capacities.length > 1 && <Segmented label="Interventions par heure" value={hourly} onChange={setHourly} options={capacities.map((c) => ({ value: c, label: `${c} par heure` }))} />}
       note={over ? `Ce seuil produit ${count(next.signales_par_jour)} alertes par jour pour ${count(cap)} interventions possibles : il faut choisir lesquelles traiter d’abord.`
-        : `Ce seuil produit ${count(next.signales_par_jour)} alertes par jour : elles tiennent dans la capacité de ${count(cap)}.`}>
+        : `En moyenne, ${decimal(next.signales_par_jour, 1)} alertes par jour pour ${count(cap)} places. Des pics restent possibles.`}>
       {rows.length === 0 ? <p className="px-4 pb-4 text-ink-2">Ordre de traitement non mesuré sur ce jeu.</p> : (
         <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-sm">
           <thead><tr className={HEAD}><Th>Ordre de traitement</Th><Th>Interventions sur un ticket qui aurait dépassé</Th><Th right>Part des dépassements atteinte</Th></tr></thead>
@@ -332,7 +335,7 @@ function Capacity({ data, next }: { data: Data; next: Outcome }) {
             </tr>))}</tbody>
         </table></div>
       )}
-      <p className="border-t border-line px-4 py-2.5 text-xs text-ink-3">File rejouée heure par heure sur ce jeu. Atteindre un ticket ne garantit pas que son délai aurait été tenu.</p>
+      <p className="border-t border-line px-4 py-2.5 text-xs text-ink-3">Simulation distincte du seuil initial, de 8 h à 20 h UTC, jusqu’à {hourly * 12} interventions par jour. Atteindre un ticket ne garantit pas que son délai aurait été tenu.</p>
     </Panel>
   )
 }
@@ -350,7 +353,7 @@ function Decision() {
           <div key={label}><p className="text-sm text-ink-2">{label}</p>
             <p className="text-xl font-semibold tracking-tight"><span className="text-ink-3">{percent(a, 1)}</span> → {percent(b, 1)}</p></div>
         ))}
-        <p className="text-ink-2">L’équipe reçoit moins de fausses alertes et fait davantage confiance à celles qui restent ; en échange, plus de dépassements passent inaperçus à la création. Le risque actuel, recalculé pendant la vie du ticket, sert à en rattraper une partie.</p>
+        <p className="text-ink-2">Le modèle et le seuil ont changé ensemble. Une meilleure précision ne garantit pas un coût plus faible. Le risque actualisé sert à classer les dossiers, sans garantir le succès d’une intervention.</p>
       </div>
     </Panel>
   )

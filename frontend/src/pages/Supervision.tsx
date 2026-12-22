@@ -56,7 +56,7 @@ function Content({ data }: { data: Data }) {
         <ul className="grid gap-x-6 gap-y-4 px-4 pt-1 pb-4 md:grid-cols-3">{['Airflow', 'MLflow', 'Grafana'].map((n) => <li key={n}><Part component={by[n]} /></li>)}</ul>
       </Panel>
       <div className="grid gap-x-8 gap-y-4 px-1 py-1 sm:grid-cols-2 lg:grid-cols-5">
-        <Figure label="Dernier événement reçu" value={fresh?.dernier_evenement ? time(fresh.dernier_evenement) : '—'}>{fresh?.dernier_evenement && dateTime(fresh.dernier_evenement)}</Figure>
+        <Figure label="Dernier lot Silver" value={fresh?.dernier_evenement ? time(fresh.dernier_evenement) : '—'}>{fresh?.dernier_evenement && dateTime(fresh.dernier_evenement)}</Figure>
         <Figure label="Événements en 24 h" value={count(e.recus)}>{plural(e.rejetes, 'rejeté')}</Figure>
         <Figure label="Retard médian" value={seconds(e.retard_median)}>95 % en moins de {seconds(e.retard_p95)}</Figure>
         <Figure label="Dernier entraînement" value={last('ml_train') ? dateTime(last('ml_train')!.fin) : '—'}>Dernière chaîne complète : {last('dag_complet') ? dateTime(last('dag_complet')!.fin) : 'aucune'}</Figure>
@@ -98,7 +98,7 @@ function Lag({ data }: { data: Data }) {
     xAxis: { ...xAxis, data: rows.map((l) => time(l.le)) }, yAxis: { ...yAxis, axisLabel: { ...yAxis.axisLabel, formatter: (v: number) => `${count(v)} s` } },
     series: [{ name: 'Retard', type: 'bar', barMaxWidth: 10, data: rows.map((l) => l.retard_s == null ? null : Math.round(l.retard_s)), itemStyle: { color: SERIES.teal, borderRadius: [2, 2, 0, 0] } }],
   }), [rows])
-  return <ChartPanel title="Retard du flux, lot par lot" note={`Temps entre un événement et son arrivée dans Silver, sur les ${rows.length} derniers lots. Un arrêt du flux se voit comme un pic à la reprise.`} option={option} height={300} summary="Retard par lot"
+  return <ChartPanel title="Retard du flux, lot par lot" note={`Du changement source le plus récent à la fin de Silver, sur les ${rows.length} derniers lots. Gold, publication et affichage exclus.`} option={option} height={300} summary="Retard par lot"
     columns={['Lot', 'Fin', 'Événements', 'Retard', 'Durée']} rows={[...rows].reverse().map((l) => [l.lot, dateTime(l.le), l.evenements, seconds(l.retard_s), `${Math.round(l.duree_ms / 1000)} s`])} />
 }
 

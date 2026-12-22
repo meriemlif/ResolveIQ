@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { configure, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import { App } from './App'
 import { day, duration, percent, points } from './lib/format'
 
@@ -37,7 +37,10 @@ const session = (role_libelle: string, ...permissions: string[]) => ({
   produit: meta.produit, compte: { identifiant: 'essai', role: 'r', role_libelle, permissions },
 })
 const manager = session('Responsable du support', 'pilotage', 'analyse', 'decision', 'equipes', 'satisfaction', 'modeles', 'qualite')
-configure({ asyncUtilTimeout: 5000 })   // les pages sont chargées à la demande
+// Le mock partiel conserve les options réelles. Charger ECharts hors du délai
+// d'attente du DOM, sans précharger la route ni simuler ses données calculées.
+beforeAll(async () => { await import('./components/Chart') })
+configure({ asyncUtilTimeout: 5000 })
 let calls: string[]
 let bodies: unknown[]
 let routes: Record<string, unknown>
@@ -112,6 +115,13 @@ test('panne de la base et coupure réseau sont expliquées', async () => {
   routes.overview = new TypeError('Failed to fetch')
   open('/')
   expect(await screen.findByText(/Le serveur ne répond pas/)).toBeTruthy()
+})
+
+test('un calcul ancien est distingué d’un arrêt du flux', async () => {
+  routes.meta = { ...meta, fraicheur: { ...meta.fraicheur, etat: 'obsolete' } }
+  open('/alertes')
+  expect(await screen.findByText(/Le flux répond mais les indicateurs sont anciens/)).toBeTruthy()
+  expect(screen.queryByText(/Le flux temps réel est arrêté/)).toBeNull()
 })
 
 test('un flux arrêté est signalé', async () => {

@@ -3,7 +3,7 @@ from datetime import datetime
 
 from api import queue
 from api.store import Unavailable, cached, conf, rows
-from decision.simulate import outcome, projection, thresholds
+from decision.simulate import constrained_threshold, outcome, projection, thresholds
 
 SETS = ("validation", "test", "réserve")
 
@@ -36,7 +36,7 @@ def simulate(jeu: str | None, threshold: float | None, capacity: int | None,
     sets = available(parameters)
     if not sets:
         raise Unavailable("Aucune évaluation n'est publiée pour la version en service.")
-    jeu = jeu if jeu in sets else sets[-1]
+    jeu = jeu if jeu in sets else sets[0]
     hypotheses = {
         "recall_target": d["recall_target"], "precision_target": d["precision_target"],
         "daily_capacity": capacity or d["daily_capacity"],
@@ -47,8 +47,12 @@ def simulate(jeu: str | None, threshold: float | None, capacity: int | None,
     days, curve = duration(parameters, jeu), points(parameters["name"], jeu)
     at = {round(p["seuil"], 2): p for p in curve}
     # Les seuils des scénarios viennent toujours de la validation, puis sont mesurés sur `jeu`.
-    options = thresholds(points(parameters["name"], "validation"),
-                         duration(parameters, "validation"), hypotheses)
+    validation = points(parameters["name"], "validation")
+    validation_days = duration(parameters, "validation")
+    options = thresholds(validation, validation_days, hypotheses)
+    constrained = constrained_threshold(validation, validation_days, hypotheses)
+    if constrained is not None:
+        options["cout_capacite"] = constrained
     tickets = queue.current()
     return {
         "modele": {"nom": parameters["name"], "version": parameters["version"]},

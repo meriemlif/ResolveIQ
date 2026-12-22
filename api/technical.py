@@ -119,9 +119,11 @@ def kafka():
     k = detail.get("kafka")
     if not alive or not k:
         return "inconnu", "Mesuré par Spark : le flux est arrêté ou vient de démarrer."
+    if k.get("dernier") is None or k["dernier"] < k["position"]:
+        return "inconnu", "Dernier offset Kafka indisponible. Retard non mesurable sur ce lot."
     behind = k["dernier"] - k["position"]
     return ("actif" if behind < 5000 else "degrade"), (
-        f"{k['position']} messages lus sur {k['sujets']} sujets, {behind} en attente.")
+        f"Somme des offsets sur {k['sujets']} sujets au dernier relevé : {k['position']}, écart de {behind}.")
 
 
 def debezium():
