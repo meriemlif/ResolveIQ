@@ -279,6 +279,21 @@ def test_password_guessing_is_limited(temporary):
     assert Client().send("POST", "/session", identifiant=name, mot_de_passe=password) == 429
 
 
+def test_login_history_is_purged_after_its_retention(temporary):
+    """Une ligne fictive de 181 jours disparaît au prochain essai de connexion ; celle de 179 jours reste."""
+    name, _ = temporary
+    cnx = app_database()
+    with cnx, cnx.cursor() as cur:
+        cur.execute("INSERT INTO connexions (le, identifiant, reussie) SELECT now() - make_interval(days => d), %s, true "
+                    "FROM unnest(ARRAY[179, 181]) d", (name,))
+    assert Client().send("POST", "/session", identifiant=name, mot_de_passe="faux") == 401
+    with cnx, cnx.cursor() as cur:
+        cur.execute("SELECT count(*), count(*) FILTER (WHERE le < now() - interval '180 days') "
+                    "FROM connexions WHERE identifiant = %s", (name,))
+        assert cur.fetchone() == (2, 0)      # la ligne de 179 jours et l'essai qui vient d'être fait
+    cnx.close()
+
+
 def test_writes_from_another_site_are_refused():
     assert as_role("admin").send("PATCH", "/comptes/analyste", origin="http://ailleurs.test", actif=False) == 403
 

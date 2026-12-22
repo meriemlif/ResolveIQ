@@ -218,7 +218,7 @@ def supervise() -> int:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true",
-                        help="traite ce qui est disponible puis s'arrête (utilisé par Airflow)")
+                        help="traite ce qui est disponible puis s'arrête (rattrapage ponctuel, à la main)")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not (args.once or args.worker):

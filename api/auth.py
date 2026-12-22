@@ -145,10 +145,10 @@ def login(name: str, password: str, address: str) -> tuple[str, dict]:
         valid = matches(password, account["mot_de_passe"] if account else NOBODY) and account is not None
         cur.execute("INSERT INTO connexions (identifiant, adresse, reussie) VALUES (%s, %s, %s)",
                     (name[:60], address, valid))
+        cur.execute(f"DELETE FROM connexions WHERE le < now() - interval '{LOG_KEPT}'")
         token = secrets.token_urlsafe(32)
         if valid:
             cur.execute("DELETE FROM sessions WHERE expire_le < now()")
-            cur.execute(f"DELETE FROM connexions WHERE le < now() - interval '{LOG_KEPT}'")
             cur.execute(f"INSERT INTO sessions VALUES (%s, %s, now() + interval '{HOURS} hours')",
                         (fingerprint(token), account["id"]))
     if not valid:     # après la transaction, pour que l'échec reste consigné
