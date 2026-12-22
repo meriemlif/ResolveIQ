@@ -1,7 +1,8 @@
 # Conformité au cahier des charges
 
-« Satisfaite » signifie : exécutée et vérifiée, avec une preuve consultable. Les mesures détaillées sont dans
-[evolution/03_audit_final.md](evolution/03_audit_final.md).
+La [matrice reconstruite à partir des deux pages du PDF officiel](audit/VALIDATION_TECHNIQUE.md)
+fait référence pour les exigences, les preuves et les réserves. Le tableau ci-dessous récapitule les
+fonctionnalités techniques. Les [mesures initiales](evolution/03_audit_final.md) sont historiques.
 
 ## Exigences techniques
 
@@ -12,15 +13,15 @@
 | Great Expectations à l'entrée de Silver | Satisfaite | `quality/rules.py`, rapports HTML, quarantaine motivée, écran Qualité des données |
 | Cube analytique Spark SQL | Satisfaite | `gold.cube_tickets` (`CUBE`), `gold.rollup_temps` (`ROLLUP`), écran Analyse des tickets |
 | Modèle Spark MLlib et variables | Satisfaite | Trois algorithmes, deux références, validation à origine glissante, jeu réservé, test anti-fuite |
-| DAG Airflow sur toute la chaîne | Satisfaite | 14 tâches sur 14 réussies le 20 décembre, en 35 minutes |
+| DAG Airflow sur toute la chaîne | Partielle | 14 tâches réussies en exécution manuelle. Le flux est supervisé par le DAG et lancé par Compose |
 | Suivi MLflow | Satisfaite | Paramètres, métriques, artefacts, versions, alias « champion » et « candidat » |
 | Dashboard métier (Superset ou équivalent) | Satisfaite | ResolveIQ (React), et Streamlit en secours |
 | Monitoring temps réel Grafana | Satisfaite | 13 panneaux, requêtes vérifiées par `scripts/check_grafana.py` |
 | Catalogue, sécurité, RGPD | Satisfaite, avec limites | Catalogue consultable dans l'interface ; effacement non propagé à Bronze ni à Kafka |
 | Architecture Lambda justifiée, réconciliation | Satisfaite | `ARCHITECTURE.md`, `gold.reconciliation`, `scripts/check_integrity.py` |
-| Bronze brut, avec source et horodatage | Satisfaite | Colonnes `_source` et `_ingested_at` |
-| Volume justifiant un traitement distribué | Satisfaite, avec limite | 1 million de tickets, 5 millions de lignes, mais sur un seul nœud |
-| Dépôt Git, README, docker-compose, génération | Satisfaite en local | **Publication sur GitHub à faire**, après accord |
+| Bronze brut, avec source et horodatage | Partielle | Colonnes `_source` et `_ingested_at`. Enveloppes de suppression conservées, tombstones nuls filtrés |
+| Volume justifiant un traitement distribué | Partielle | Mesure historique à un million de tickets, Spark local, nécessité de distribution à justifier |
+| Dépôt Git, README, docker-compose, génération | Satisfaite en local | Le PDF demande un dépôt Git sans imposer GitHub |
 
 ## Aide à la décision
 
@@ -48,4 +49,3 @@
 | Support de 10 à 15 diapositives | **À faire** |
 | Démonstration en direct | Prête, **à répéter** : [SCENARIO_JURY.md](SCENARIO_JURY.md) |
 | Fiche de contribution individuelle | **À compléter** : [CONTRIBUTIONS.md](CONTRIBUTIONS.md) |
-| Publication sur GitHub | **À faire**, après accord |

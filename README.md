@@ -126,8 +126,10 @@ Mesuré sur un **historique réservé** : 15 224 tickets générés à part et j
 | Fausses alertes | 5 028 | **2 536** |
 | Dépassements non signalés | **368** | 1 532 |
 
-**Lecture.** Le gain vient surtout du seuil : deux fois moins de fausses alertes, mais davantage de dépassements
-non signalés à la création. C'est un choix de gestion, que le simulateur permet de discuter. Les comparaisons
+**Lecture.** Avec un coût hypothétique de trois points par oubli et un par fausse alerte, les deux
+politiques historiques coûtent respectivement 6 132 et 7 132 points. À seuil identique, la v4 coûte
+un peu moins sur cet historique déjà consulté. Le simulateur choisit ses scénarios sur validation.
+Voir la [comparaison des 101 seuils et des capacités](docs/audit/VALIDATION_TECHNIQUE.md). Les comparaisons
 complètes (Random Forest, Gradient Boosting, références, prévision de charge, dérive) sont dans
 [docs/evolution/02_resultats_experimentaux.md](docs/evolution/02_resultats_experimentaux.md).
 

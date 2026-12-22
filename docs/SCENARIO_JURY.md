@@ -44,18 +44,23 @@ powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -SansAirflow
 Création et suivi du ticket (étape 8) :
 
 ```powershell
-docker compose run --rm -e SPARK_DRIVER_MEMORY=800m -e SPARK_CORES=1 jobs python -m scripts.trace_ticket
+docker compose run --rm --no-deps jobs python -m scripts.trace_ticket --timeout 600
 ```
 
 ## Le moment clé : le simulateur
 
-Trois phrases, dans cet ordre :
+La sonde lit les commits Delta sans deuxième JVM. Filtrer les alertes par le numéro imprimé pour observer
+séparément le premier affichage dans React. Le délai PostgreSQL exclut l’attente du rafraîchissement.
+
+Le simulateur ouvre désormais la validation. Pour commenter la comparaison historique ci-dessous,
+sélectionner « Historique réservé », puis revenir à la validation pour discuter les réglages.
 
 1. « Avec l'ancien seuil, 25 %, nous détections 95 % des dépassements, mais 42 % des alertes étaient fausses. »
 2. « Avec le modèle et le seuil actuels, 70 % des alertes sont justifiées, et nous détectons 79 % des dépassements.
    L'équipe est moins dérangée, mais davantage de dépassements lui échappent à la création. »
-3. « Ce n'est pas un choix technique : il dépend du coût d'un oubli et de la capacité de l'équipe. Le simulateur
-   permet au responsable de le faire, sans toucher au modèle. »
+3. « En comptant trois points par oubli et un par fausse alerte, le coût historique passe de 6 132 à 7 132.
+   Sur validation, le minimum sans plafond donne 80 alertes par jour. Pour 24 interventions quotidiennes,
+   nous examinons aussi le classement actualisé à deux interventions par heure ouvrée. »
 
 Attention : mettre le curseur à 25 % applique ce seuil au modèle **actuel** (59 % et 95 %). Les 58 % et 95 % de
 l'ancienne version sont dans l'encadré « Le compromis retenu ».
