@@ -37,3 +37,25 @@ def test_normal_memory_lets_the_batch_through(monkeypatch):
 def test_memory_is_not_measured_at_every_batch(monkeypatch):
     watch = guard(monkeypatch, 0.9, elapsed=1)
     assert not watch.check() and watch.last == {}
+
+
+def test_pipeline_reused_only_for_same_release_and_session(monkeypatch):
+    from ml import predict
+
+    loads = []
+
+    def load(path):
+        loads.append(path)
+        return object()
+
+    monkeypatch.setattr(predict.PipelineModel, "load", load)
+    spark = object()
+    try:
+        first = predict._pipeline(spark, "4", b"meta4")
+        assert predict._pipeline(spark, "4", b"meta4") is first
+        second = predict._pipeline(spark, "6", b"meta6")
+        assert second is not first
+        assert predict._pipeline(object(), "6", b"meta6") is not second
+        assert len(loads) == 3
+    finally:
+        predict._pipeline.cache_clear()

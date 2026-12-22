@@ -77,7 +77,7 @@ class Processor:
                     self.ingest(batch, batch_id, events, started)
                 self.refresh_gold()
         finally:
-            batch.unpersist()
+            batch.unpersist(blocking=True)
 
     def ingest(self, batch, batch_id: int, events: int, started: float) -> None:
         (batch.write.format("delta").mode("append").option("txnAppId", "supportai-cdc-bronze")

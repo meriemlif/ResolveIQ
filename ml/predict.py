@@ -4,6 +4,7 @@ fact_predictions — grain : un ticket × une version de modèle. Un score déj�
 jamais réécrit : on garde ce qui a été réellement prédit.
 """
 import json
+from functools import lru_cache
 from pathlib import Path
 
 from delta.tables import DeltaTable
@@ -17,6 +18,12 @@ from spark.gold import publish, save
 from spark.silver import upsert
 
 CURRENT = Path(DATA, "models", "current")
+
+
+@lru_cache(maxsize=1)
+def _pipeline(spark, version: str, metadata: bytes):
+    """Une seule version par session, invalidée à la promotion ou au retour arrière."""
+    return PipelineModel.load(str(CURRENT / "pipeline"))
 
 
 def model_available() -> bool:
@@ -43,8 +50,9 @@ def with_features(spark, path: str, model, version: str) -> None:
 
 
 def score(spark) -> int:
-    meta = json.loads((CURRENT / "meta.json").read_text(encoding="utf-8"))
-    model = PipelineModel.load(str(CURRENT / "pipeline"))
+    metadata = (CURRENT / "meta.json").read_bytes()
+    meta = json.loads(metadata)
+    model = _pipeline(spark, meta["version"], metadata)
     todo = spark.read.format("delta").load(table("gold", "ml_features")).filter("is_open")
     path = table("gold", "fact_predictions")
     if exists(spark, path):
@@ -60,11 +68,13 @@ def score(spark) -> int:
         F.current_timestamp().alias("predicted_at"),
         F.to_json(F.struct(*INPUTS)).alias("features")
     ).withColumn("at_risk", F.col("risk_score") >= F.col("threshold")).persist()
-    count = predictions.count()
-    if count:
-        upsert(spark, predictions, path,
-               "t.ticket_id = s.ticket_id AND t.model_version = s.model_version")
-    predictions.unpersist()
+    try:
+        count = predictions.count()
+        if count:
+            upsert(spark, predictions, path,
+                   "t.ticket_id = s.ticket_id AND t.model_version = s.model_version")
+    finally:
+        predictions.unpersist(blocking=True)
     if exists(spark, path):
         # Vue de travail du responsable : tickets encore ouverts, score de la version active.
         (spark.read.format("delta").load(path).filter(F.col("model_version") == meta["version"])
