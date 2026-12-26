@@ -33,7 +33,8 @@ choix et ses limites sont dans [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 - Windows avec Docker Desktop (WSL 2), ou Linux/macOS avec Docker Compose v2
 - 16 Go de RAM dont 8 Go pour Docker, 15 Go de disque libre
-- Aucune installation de Python, Java ou Spark n'est nécessaire sur la machine
+- Aucune installation de Python, Java ou Spark n'est nécessaire pour lancer la plateforme
+- Node.js et npm, seulement pour les tests de l'interface (`npm ci` dans `frontend/`, une fois)
 
 ## Installation (PowerShell)
 
@@ -73,6 +74,10 @@ powershell -ExecutionPolicy Bypass -File scripts\start.ps1
 L'option `-SansAirflow` économise environ 1 Go de RAM ; `-Consultation` ouvre ResolveIQ seul, sur les
 dernières données publiées.
 
+> **Pour une démonstration, utiliser `-SansAirflow` et démarrer au moins 30 minutes avant.** Si le DAG est activé et
+> qu'un créneau est en retard, Airflow lance dès son démarrage une exécution complète d'environ 25 minutes. Après un
+> long arrêt, le flux met quelques minutes à rattraper son retard : l'accueil n'est pas à jour avant.
+
 | Interface | Adresse | Compte |
 |---|---|---|
 | **ResolveIQ** | http://127.0.0.1:18600 | `responsable`, `analyste` ou `admin` ; mots de passe `RESOLVEIQ_…_PASSWORD` dans `.env` |
@@ -111,11 +116,11 @@ Le déroulé complet, les phrases à dire et les solutions de secours sont dans
 
 ## Résultats obtenus
 
-Mesures du 19/12/2026 sur un portable Intel i5-8365U (4 cœurs), 16 Go de RAM, 7,7 Go pour Docker.
+Mesures faites du 19 au 25/12/2026, datées ci-dessous, sur un portable Intel i5-8365U (4 cœurs), 16 Go de RAM, 7,7 Go pour Docker.
 
 ### Modèle en service (version 4, régression logistique enrichie, seuil 0,48)
 
-Mesuré sur un **historique réservé** : 15 224 tickets générés à part et jamais utilisés pour les réglages.
+Mesuré le 19/12 sur un **historique réservé** : 15 224 tickets générés à part et jamais utilisés pour les réglages.
 
 | Mesure | Version 2 (seuil 0,25) | Version 4 (seuil 0,48) |
 |---|---|---|
@@ -134,7 +139,23 @@ Voir la [comparaison des 101 seuils et des capacités](docs/audit/VALIDATION_TEC
 complètes (Random Forest, Gradient Boosting, références, prévision de charge, dérive) sont dans
 [docs/evolution/02_resultats_experimentaux.md](docs/evolution/02_resultats_experimentaux.md).
 
+**Sur les tickets récents**, la version 4 baisse : ROC-AUC 0,772 et précision 65,4 % (15 119 tickets, mesure du 22/12).
+La charge dépasse les niveaux connus à l'entraînement.
+
+**Ordre de traitement**, rejeu simulé à deux interventions par heure ouvrée. Part des interventions visant un ticket
+qui aurait dépassé son délai :
+
+| Ordre | Validation | Jeu réservé |
+|---|---|---|
+| Ordre d'arrivée | 50,2 % | 76,9 % |
+| Échéance la plus proche | 73,9 % | 84,5 % |
+| **Risque actualisé** | **79,3 %** | **93,8 %** |
+
+Les paramètres ont été choisis sur la période de développement : l'écart de validation est optimiste.
+
 ### Volumes et durées
+
+Chargements complets du 19/12, avec les doublons et anomalies ajoutés par le générateur.
 
 | Mesure | 100 000 tickets | 1 000 000 de tickets |
 |---|---|---|
@@ -147,14 +168,19 @@ complètes (Random Forest, Gradient Boosting, références, prévision de charge
 Les deux durées ne se comparent pas directement : celle de 100 000 tickets inclut aussi le démarrage des
 services, le chargement de la source et le catalogue.
 
+Le banc d'essai du 22/12 annonce 5 034 076 lignes pour un million de tickets : il utilise un jeu **sans** anomalies, d'où
+l'écart avec 5 047 642. De même, la quarantaine compte 1 164 lignes depuis le 22/12, flux compris, contre 1 051 pour
+le seul historique.
+
 **PostgreSQL ou Spark ?** Jusqu'à 100 000 tickets, PostgreSQL est plus rapide partout. À un million, Spark démarré gagne sur
-la jointure, le cube et la fenêtre (× 1,4 à × 2,9). Mesures, méthode et limites :
+la jointure, le cube et la fenêtre (× 1,4 à × 2,9). Sur ces requêtes, PostgreSQL n'a utilisé qu'un processus ; limité
+à un cœur, Spark ne garde l'avantage que sur le cube. Mesures, méthode et limites :
 [docs/audit/BENCHMARK.md](docs/audit/BENCHMARK.md).
 
 - DAG Airflow complet, exécution planifiée du 22/12, flux en pause : 14 tâches sur 14 réussies, en 25 minutes, dont 9
   d'entraînement.
-- Du ticket créé dans PostgreSQL à son score dans le dashboard : environ **2 min 30** (146, 146
-  et 152 s sur trois essais).
+- Du ticket créé dans PostgreSQL à son score dans le dashboard : **2 à 3 minutes** (de 130 à 161 s
+  jusqu'à PostgreSQL selon les essais du 19 au 25/12 ; 180 s jusqu'à l'écran le 25/12).
 - Réconciliation : 322 tickets valides créés par le flux dans la source, 322 dans Gold ; les 1 981 tickets
   reçus par les deux chemins sont comptés une seule fois.
 
@@ -176,7 +202,8 @@ powershell -ExecutionPolicy Bypass -File scripts\test.ps1
 ```
 
 Le script enchaîne les tests de la chaîne Spark et du Machine Learning, de l'API (plateforme démarrée) et de
-l'interface. Sur 16 Go de RAM, arrêter d'abord le flux et Airflow.
+l'interface. Sur 16 Go de RAM, arrêter d'abord le flux et Airflow. Après un long arrêt, attendre que le flux ait rattrapé
+son retard : sinon, trois tests de l'API échouent car des jours manquent dans les données publiées.
 
 Pour vérifier que rien n'a été perdu, dupliqué ni altéré, de l'export et de Kafka jusqu'à Silver :
 
@@ -186,6 +213,11 @@ docker compose run --rm -e SPARK_DRIVER_MEMORY=900m -e SPARK_CORES=2 jobs python
 
 Les tests couvrent la reproductibilité du générateur, la fidélité de Bronze, l'effacement, la quarantaine, l'idempotence, les versions tardives, la
 pseudonymisation, la suppression, les totaux du cube et l'**absence de fuite de données** dans les variables.
+
+## Outils d'assistance
+
+Le développement et la rédaction ont été réalisés avec l'assistance d'outils d'intelligence artificielle. Les résultats
+présentés proviennent d'exécutions réelles, sur des données synthétiques.
 
 ## Gouvernance
 

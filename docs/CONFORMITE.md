@@ -41,11 +41,11 @@ fonctionnalités techniques. Les [mesures initiales](evolution/03_audit_final.md
 | Supervision | Satisfaite | Supervision | Sondes fonctionnelles, sans envoi d'alerte |
 | Comptes et rôles | Satisfaite | Comptes | Ni double authentification, ni TLS |
 
-## Livrables restants
+## Livrables du rendu (26 décembre 2026)
 
 | Livrable | État |
 |---|---|
-| Rapport technique de 15 à 20 pages | **À compléter** par l'équipe avec les nouveaux résultats ; le document Word n'a pas été modifié |
-| Support de 10 à 15 diapositives | **À faire** |
+| Rapport technique de 15 à 20 pages | Remis séparément, 20 pages |
+| Support de 10 à 15 diapositives | Remis séparément, 15 diapositives |
 | Démonstration en direct | Prête, **à répéter** : [SCENARIO_JURY.md](SCENARIO_JURY.md) |
-| Fiche de contribution individuelle | **À compléter** : [CONTRIBUTIONS.md](CONTRIBUTIONS.md) |
+| Fiche de contribution | Remise séparément ; la répartition par rôles imposés reste à confirmer par l'équipe |
